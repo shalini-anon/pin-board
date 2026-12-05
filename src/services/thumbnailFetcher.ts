@@ -1,10 +1,17 @@
-import type { CardTint } from '../types';
+import type { CardTint, CardType } from '../types';
 import { extractYouTubeId } from '../utils';
+import {
+  buildSocialIconSvgBlob,
+  detectSocialProfile,
+  pickRandomThumbnailPath,
+} from './socialIcons';
 
 export interface ResolvedThumbnailBlob {
   blob: Blob;
   ext: string;
-  source: 'auto' | 'upload' | 'url' | 'svg-fallback';
+  source: 'auto' | 'upload' | 'url' | 'svg-fallback' | 'social-icon';
+  socialPlatform?: string;
+  socialHandle?: string;
 }
 
 const TINT_HEX: Record<CardTint, { primary: string; secondary: string; bg: string }> = {
@@ -49,14 +56,16 @@ export function buildFallbackSvgBlob(
   tint: CardTint = 'cyan',
 ): ResolvedThumbnailBlob {
   const palette = TINT_HEX[tint] ?? TINT_HEX.cyan;
-  let host = 'VIDEO LINK';
+  let host = 'NOTE CARD';
   try {
-    host = new URL(videoUrl).hostname.replace(/^www\./, '').toUpperCase();
+    if (videoUrl) {
+      host = new URL(videoUrl).hostname.replace(/^www\./, '').toUpperCase();
+    }
   } catch {
     // keep default
   }
 
-  const safeTitle = escapeXml(title.slice(0, 52) || 'Saved Video Note');
+  const safeTitle = escapeXml(title.slice(0, 52) || 'Saved Note');
   const safeHost = escapeXml(host);
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
@@ -122,6 +131,7 @@ async function fetchImageBlob(
 }
 
 export async function resolveThumbnailBlob(options: {
+  cardType: CardType;
   file?: File | null;
   customThumbnailUrl?: string;
   videoUrl: string;
@@ -142,7 +152,39 @@ export async function resolveThumbnailBlob(options: {
     if (fetchedCustom) return fetchedCustom;
   }
 
-  // 1. YouTube direct CORS-enabled thumbnails
+  // Social Media card: detect known platform + handle and render crisp platform icon,
+  // or pick a random thumbnail from our pool if the platform is unknown
+  if (options.cardType === 'social') {
+    const profile = detectSocialProfile(options.videoUrl);
+    if (profile.spec) {
+      return {
+        blob: buildSocialIconSvgBlob(profile.spec, profile.handle),
+        ext: 'svg',
+        source: 'social-icon',
+        socialPlatform: profile.platformName,
+        socialHandle: profile.handle ?? undefined,
+      };
+    }
+
+    const randomThumb = await fetchImageBlob(pickRandomThumbnailPath(), 'auto');
+    if (randomThumb) {
+      return {
+        ...randomThumb,
+        socialPlatform: profile.platformName,
+        socialHandle: profile.handle ?? undefined,
+      };
+    }
+    return buildFallbackSvgBlob(options.title, options.videoUrl, options.tint);
+  }
+
+  // Photo note without link: pick a random preset or fallback SVG if no file/URL provided
+  if (options.cardType === 'photo') {
+    const randomThumb = await fetchImageBlob(pickRandomThumbnailPath(), 'auto');
+    if (randomThumb) return randomThumb;
+    return buildFallbackSvgBlob(options.title, '', options.tint);
+  }
+
+  // Video card: auto-extract from YouTube, Vimeo, or oEmbed
   const ytId = extractYouTubeId(options.videoUrl);
   if (ytId) {
     const ytUrls = [
@@ -156,7 +198,6 @@ export async function resolveThumbnailBlob(options: {
     }
   }
 
-  // 2. Vimeo CORS oEmbed
   try {
     const parsed = new URL(options.videoUrl);
     if (parsed.hostname.includes('vimeo.com')) {
@@ -175,7 +216,6 @@ export async function resolveThumbnailBlob(options: {
     // continue
   }
 
-  // 3. Noembed CORS oEmbed aggregator
   try {
     const res = await fetch(
       `https://noembed.com/embed?url=${encodeURIComponent(options.videoUrl)}`,
@@ -191,6 +231,5 @@ export async function resolveThumbnailBlob(options: {
     // fall through
   }
 
-  // 4. Crisp liquid-glass tinted SVG fallback
   return buildFallbackSvgBlob(options.title, options.videoUrl, options.tint);
 }

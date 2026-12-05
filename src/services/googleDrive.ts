@@ -1,4 +1,5 @@
 import type { ReelboardManifest } from '../types';
+import { normalizeManifest } from './localStore';
 
 export const DRIVE_ROOT_FOLDER_NAME = 'pin-board-sync-folder';
 export const MANIFEST_FILE_NAME = 'reelboard-manifest.json';
@@ -161,8 +162,8 @@ export async function readDriveManifest(
   if (!res.ok) {
     throw new Error(`Failed to read manifest from Drive (${res.status})`);
   }
-  const manifest = (await res.json()) as ReelboardManifest;
-  return { fileId, manifest };
+  const rawManifest = (await res.json()) as unknown;
+  return { fileId, manifest: normalizeManifest(rawManifest) };
 }
 
 function buildMultipartBody(

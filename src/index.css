@@ -12,7 +12,7 @@
   --glass-rim: rgba(255, 255, 255, 0.16);
 
   /* Uniform card height per breakpoint */
-  --card-height: 350px;
+  --card-height: 382px;
   --card-radius: 24px;
 }
 
@@ -499,7 +499,7 @@ textarea {
   width: auto;
   height: auto;
   max-width: 100%;
-  max-height: calc(var(--card-height) - 134px);
+  max-height: calc(var(--card-height) - 168px);
   object-fit: contain;
   transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -599,37 +599,93 @@ textarea {
   flex-shrink: 0;
 }
 
-/* Category Colored Bars Mode */
-.category-bars {
-  display: flex;
+/* Liquid Glass 10-Star Rating Bar */
+.rating-glass-bar {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
   width: 100%;
-  padding-top: 2px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.085) 0%,
+    rgba(255, 255, 255, 0.025) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 4px 16px -6px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
 }
 
-.category-bar-item {
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
+.rating-glass-bar--expanded,
+.rating-glass-bar--form {
+  width: fit-content;
+  padding: 7px 13px;
+  gap: 12px;
+}
+
+.rating-stars-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rating-glass-bar--expanded .rating-stars-row,
+.rating-glass-bar--form .rating-stars-row {
   gap: 4px;
 }
 
-.category-bar-line {
-  height: 4px;
-  width: 100%;
-  border-radius: 999px;
-  opacity: 0.92;
+.rating-star-btn {
+  padding: 2px 1.5px;
+  border: none;
+  background: transparent;
+  color: rgba(203, 213, 225, 0.28);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), color 0.16s ease, filter 0.16s ease;
 }
 
-.category-bar-label {
-  font-size: 0.67rem;
+.rating-star-btn:hover {
+  transform: scale(1.24);
+  color: #fde68a;
+}
+
+.rating-star-btn.is-active {
+  color: #fbbf24;
+  filter: drop-shadow(0 0 6px rgba(251, 191, 36, 0.65));
+}
+
+.rating-value-badge {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
   font-weight: 500;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: rgba(254, 243, 199, 0.9);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  flex-shrink: 0;
+}
+
+.rating-glass-bar--expanded .rating-value-badge,
+.rating-glass-bar--form .rating-value-badge {
+  font-size: 0.76rem;
+  padding: 2px 9px;
+}
+
+.social-detect-pill {
+  margin-top: 2px;
+  padding: 6px 11px;
+  border-radius: 10px;
+  background: rgba(56, 189, 248, 0.11);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: #bae6fd;
+  font-size: 0.75rem;
 }
 
 /* Empty State */
@@ -1100,7 +1156,7 @@ textarea {
    ========================================== */
 @media (min-width: 1440px) {
   :root {
-    --card-height: 362px;
+    --card-height: 394px;
   }
   .cards-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1116,7 +1172,7 @@ textarea {
 
 @media (max-width: 1024px) {
   :root {
-    --card-height: 332px;
+    --card-height: 362px;
   }
   .app-shell {
     padding: 20px 18px 56px;
@@ -1129,7 +1185,7 @@ textarea {
 
 @media (max-width: 640px) {
   :root {
-    --card-height: 312px;
+    --card-height: 342px;
     --card-radius: 20px;
   }
   .app-shell {

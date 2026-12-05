@@ -1,15 +1,19 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useThumbnailSrc } from '../hooks/useThumbnailSrc';
+import { detectSocialProfile } from '../services/socialIcons';
 import { CARD_TINTS } from '../tints';
-import type { CardTint, VideoCard } from '../types';
+import type { CardTint, CardType, VideoCard } from '../types';
 import { CloseIcon, SyncIcon, UploadIcon } from './Icons';
+import { StarRating } from './StarRating';
 
 export interface CardFormSubmitPayload {
+  cardType: CardType;
   title: string;
   url: string;
   description: string;
   categories: string[];
   tint: CardTint;
+  rating: number;
   duration?: string;
   thumbnailMode: 'keep' | 'auto' | 'upload' | 'url';
   thumbnailFile?: File | null;
@@ -42,6 +46,7 @@ export function CardFormModal({
   onClose,
 }: CardFormModalProps) {
   const isEditing = Boolean(initialCard);
+  const [cardType, setCardType] = useState<CardType>(initialCard?.cardType ?? 'video');
   const [url, setUrl] = useState(initialCard?.url ?? '');
   const [title, setTitle] = useState(initialCard?.title ?? '');
   const [description, setDescription] = useState(initialCard?.description ?? '');
@@ -50,10 +55,12 @@ export function CardFormModal({
   );
   const [duration, setDuration] = useState(initialCard?.duration ?? '');
   const [tint, setTint] = useState<CardTint>(initialCard?.tint ?? 'cyan');
+  const [rating, setRating] = useState<number>(initialCard?.rating ?? 5);
 
-  const [thumbMode, setThumbMode] = useState<'keep' | 'auto' | 'upload' | 'url'>(
-    isEditing ? 'keep' : 'auto',
-  );
+  const [thumbMode, setThumbMode] = useState<'keep' | 'auto' | 'upload' | 'url'>(() => {
+    if (isEditing) return 'keep';
+    return 'auto';
+  });
   const [customThumbnailUrl, setCustomThumbnailUrl] = useState('');
   const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
@@ -62,6 +69,11 @@ export function CardFormModal({
     initialCard ?? { thumbnailUrl: './thumbs/shader-16x9.svg' },
     accessToken,
   );
+
+  const detectedSocial = useMemo(() => {
+    if (cardType !== 'social' || !url.trim()) return null;
+    return detectSocialProfile(url);
+  }, [cardType, url]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -77,6 +89,17 @@ export function CardFormModal({
     };
   }, [filePreviewUrl]);
 
+  const handleTypeSwitch = (nextType: CardType) => {
+    setCardType(nextType);
+    if (!isEditing) {
+      if (nextType === 'photo') {
+        setThumbMode(thumbnailFile ? 'upload' : 'url');
+      } else {
+        setThumbMode('auto');
+      }
+    }
+  };
+
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] ?? null;
     if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
@@ -91,27 +114,41 @@ export function CardFormModal({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const trimmedUrl = url.trim();
     const trimmedTitle = title.trim();
-    if (!trimmedUrl || !trimmedTitle) return;
+    if (!trimmedTitle) return;
 
-    const normalizedUrl = /^https?:\/\//i.test(trimmedUrl)
-      ? trimmedUrl
-      : `https://${trimmedUrl}`;
+    const trimmedUrl = url.trim();
+    if (cardType !== 'photo' && !trimmedUrl) return;
+
+    const normalizedUrl =
+      cardType === 'photo'
+        ? ''
+        : /^https?:\/\//i.test(trimmedUrl)
+          ? trimmedUrl
+          : `https://${trimmedUrl}`;
 
     const parsedCategories = categoriesRaw
       .split(',')
       .map((item) => item.trim())
       .filter(Boolean);
 
+    const defaultCategory =
+      cardType === 'photo'
+        ? 'Photo'
+        : cardType === 'social'
+          ? detectedSocial?.platformName || 'Social'
+          : 'Video';
+
     await onSave(
       {
+        cardType,
         title: trimmedTitle,
         description: description.trim(),
         url: normalizedUrl,
-        categories: parsedCategories.length > 0 ? parsedCategories : ['Video'],
+        categories: parsedCategories.length > 0 ? parsedCategories : [defaultCategory],
         tint,
-        duration: duration.trim() || undefined,
+        rating,
+        duration: cardType === 'video' ? duration.trim() || undefined : undefined,
         thumbnailMode: thumbMode,
         thumbnailFile: thumbMode === 'upload' ? thumbnailFile : null,
         customThumbnailUrl: thumbMode === 'url' ? customThumbnailUrl.trim() : undefined,
@@ -125,14 +162,14 @@ export function CardFormModal({
       className="form-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label={isEditing ? 'Edit video card' : 'Add video card'}
+      aria-label={isEditing ? 'Edit card' : 'Add new card'}
       onClick={(e) => {
         if (e.target === e.currentTarget && !isSaving) onClose();
       }}
     >
       <form className="form-modal" onSubmit={handleSubmit}>
         <div className="form-header">
-          <h2>{isEditing ? 'Edit Video Card' : 'New Video Note'}</h2>
+          <h2>{isEditing ? 'Edit Note Card' : 'New Pinboard Card'}</h2>
           <button
             type="button"
             className="icon-glass-btn"
@@ -145,45 +182,101 @@ export function CardFormModal({
         </div>
 
         <div className="form-grid">
-          <label className="field-label">
-            Video Link *
-            <input
-              className="field-input"
-              type="text"
-              required
-              placeholder="https://www.youtube.com/watch?v=..."
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-            />
-          </label>
+          <div className="field-label">
+            <span>Card Type</span>
+            <div className="segmented-toggle" style={{ width: 'fit-content' }}>
+              <button
+                type="button"
+                className={`segmented-btn ${cardType === 'video' ? 'is-active' : ''}`}
+                onClick={() => handleTypeSwitch('video')}
+              >
+                Video Link
+              </button>
+              <button
+                type="button"
+                className={`segmented-btn ${cardType === 'photo' ? 'is-active' : ''}`}
+                onClick={() => handleTypeSwitch('photo')}
+              >
+                Photo (No Link)
+              </button>
+              <button
+                type="button"
+                className={`segmented-btn ${cardType === 'social' ? 'is-active' : ''}`}
+                onClick={() => handleTypeSwitch('social')}
+              >
+                Social Media
+              </button>
+            </div>
+          </div>
 
-          <div className="field-row-2">
+          {cardType !== 'photo' && (
+            <label className="field-label">
+              {cardType === 'social' ? 'Social Profile / Post Link *' : 'Video Link *'}
+              <input
+                className="field-input"
+                type="text"
+                required
+                placeholder={
+                  cardType === 'social'
+                    ? 'https://onlyfans.com/handle or instagram.com/...'
+                    : 'https://www.youtube.com/watch?v=...'
+                }
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+              />
+              {cardType === 'social' && detectedSocial && (
+                <div className="social-detect-pill">
+                  <span>
+                    {detectedSocial.spec
+                      ? `Matched platform: ${detectedSocial.platformName}${
+                          detectedSocial.handle ? ` (${detectedSocial.handle})` : ''
+                        }`
+                      : `Unknown platform (${detectedSocial.platformName}) — will assign a random thumbnail`}
+                  </span>
+                </div>
+              )}
+            </label>
+          )}
+
+          <div className={cardType === 'video' ? 'field-row-2' : ''}>
             <label className="field-label">
               Card Title *
               <input
                 className="field-input"
                 type="text"
                 required
-                placeholder="e.g., Raymarching Liquid Glass Reflections"
+                placeholder={
+                  cardType === 'photo'
+                    ? 'e.g., Studio Lighting Reference'
+                    : cardType === 'social'
+                      ? 'e.g., Creator Profile / Reference'
+                      : 'e.g., Raymarching Liquid Glass Reflections'
+                }
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
               />
             </label>
 
-            <label className="field-label">
-              Duration
-              <input
-                className="field-input"
-                type="text"
-                placeholder="12:40"
-                value={duration}
-                onChange={(e) => setDuration(e.target.value)}
-              />
-            </label>
+            {cardType === 'video' && (
+              <label className="field-label">
+                Duration
+                <input
+                  className="field-input"
+                  type="text"
+                  placeholder="12:40"
+                  value={duration}
+                  onChange={(e) => setDuration(e.target.value)}
+                />
+              </label>
+            )}
           </div>
 
           <div className="field-label">
-            <span>Thumbnail Image (saved to Drive thumbnails/)</span>
+            <span>
+              {cardType === 'photo'
+                ? 'Photo Image (saved to Drive thumbnails/)'
+                : 'Thumbnail Image (saved to Drive thumbnails/)'}
+            </span>
             <div className="segmented-toggle" style={{ width: 'fit-content', flexWrap: 'wrap' }}>
               {isEditing && (
                 <button
@@ -194,16 +287,22 @@ export function CardFormModal({
                   Keep Current
                 </button>
               )}
-              <button
-                type="button"
-                className={`segmented-btn ${thumbMode === 'auto' ? 'is-active' : ''}`}
-                onClick={() => setThumbMode('auto')}
-              >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                  <SyncIcon width={12} height={12} />
-                  {isEditing ? 'Re-pull from Link' : 'Auto from Link'}
-                </span>
-              </button>
+              {cardType !== 'photo' && (
+                <button
+                  type="button"
+                  className={`segmented-btn ${thumbMode === 'auto' ? 'is-active' : ''}`}
+                  onClick={() => setThumbMode('auto')}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                    <SyncIcon width={12} height={12} />
+                    {cardType === 'social'
+                      ? 'Auto Platform Icon'
+                      : isEditing
+                        ? 'Re-pull from Link'
+                        : 'Auto from Link'}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 className={`segmented-btn ${thumbMode === 'upload' ? 'is-active' : ''}`}
@@ -229,11 +328,17 @@ export function CardFormModal({
               </div>
             )}
 
-            {thumbMode === 'auto' && (
+            {thumbMode === 'auto' && cardType === 'video' && (
               <div className="thumb-mode-hint">
                 Automatically extracts the thumbnail image from the video link when you save and uploads it into{' '}
                 <code>pin-board-sync-folder/thumbnails/</code>.
                 {isEditing ? ' The old thumbnail in Drive will be deleted automatically.' : ''}
+              </div>
+            )}
+
+            {thumbMode === 'auto' && cardType === 'social' && (
+              <div className="thumb-mode-hint">
+                Generates and stores the matching platform icon (YouTube, Instagram, TikTok, X, OnlyFans, Reddit, etc.) with the detected handle, or uses a random thumbnail if the platform is unknown.
               </div>
             )}
 
@@ -252,7 +357,11 @@ export function CardFormModal({
                 {filePreviewUrl && (
                   <div className="thumb-mode-preview">
                     <img src={filePreviewUrl} alt="Selected upload preview" />
-                    <span>Will replace &amp; delete the old Drive thumbnail on save.</span>
+                    <span>
+                      {isEditing
+                        ? 'Will replace & delete the old Drive thumbnail on save.'
+                        : 'Will be stored inside Drive thumbnails/.'}
+                    </span>
                   </div>
                 )}
               </div>
@@ -288,17 +397,22 @@ export function CardFormModal({
             <input
               className="field-input"
               type="text"
-              placeholder="UI Design, Motion, Shaders"
+              placeholder="UI Design, Motion, Inspiration"
               value={categoriesRaw}
               onChange={(e) => setCategoriesRaw(e.target.value)}
             />
           </label>
 
+          <div className="field-label">
+            <span>Rating (10 Stars)</span>
+            <StarRating value={rating} variant="form" onChange={setRating} />
+          </div>
+
           <label className="field-label">
-            Notes &amp; Timestamps
+            Notes &amp; Details
             <textarea
               className="field-textarea"
-              placeholder="Key timestamps, quotes, or thoughts from this video..."
+              placeholder="Notes, timestamps, quotes, or reminders..."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />

@@ -9,6 +9,7 @@ import {
   CloudIcon,
   PlusIcon,
   SearchIcon,
+  ShuffleIcon,
   SyncIcon,
 } from './components/Icons';
 import { VideoCardTile } from './components/VideoCardTile';
@@ -34,6 +35,7 @@ import {
   type DriveFolderContext,
 } from './services/googleDrive';
 import {
+  clampRating,
   createEmptyManifest,
   deleteCachedThumbnailBlob,
   loadManifestFromStore,
@@ -41,18 +43,16 @@ import {
   putCachedThumbnailBlob,
   saveManifestToStore,
 } from './services/localStore';
+import { detectSocialProfile } from './services/socialIcons';
 import { resolveThumbnailBlob } from './services/thumbnailFetcher';
 import { getCategoryColor } from './tints';
 import type {
-  CategoryStyle,
   GoogleUserProfile,
   ReelboardManifest,
   SyncState,
   VideoCard,
 } from './types';
 import { detectPlatform } from './utils';
-
-const STYLE_STORAGE_KEY = 'reelboard.categoryStyle.v1';
 
 interface ActiveCardState {
   card: VideoCard;
@@ -80,16 +80,6 @@ export function App() {
     lastBackupAt: null,
   });
 
-  const [categoryStyle, setCategoryStyle] = useState<CategoryStyle>(() => {
-    try {
-      const saved = localStorage.getItem(STYLE_STORAGE_KEY);
-      if (saved === 'bars' || saved === 'bubbles') return saved;
-    } catch {
-      // ignore
-    }
-    return 'bubbles';
-  });
-
   const [isBackingUp, setIsBackingUp] = useState(false);
   const [isSavingCard, setIsSavingCard] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -108,6 +98,7 @@ export function App() {
   const pendingFlushRef = useRef<boolean>(false);
   const accessTokenRef = useRef<string | null>(accessToken);
   const toastTimerRef = useRef<number | null>(null);
+  const lastRandomCardIdRef = useRef<string | null>(null);
 
   manifestRef.current = manifest;
   accessTokenRef.current = accessToken;
@@ -121,14 +112,6 @@ export function App() {
       setToast(null);
     }, 3600);
   }, []);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STYLE_STORAGE_KEY, categoryStyle);
-    } catch {
-      // ignore
-    }
-  }, [categoryStyle]);
 
   const ensureValidToken = useCallback(async (): Promise<string> => {
     const current = accessTokenRef.current;
@@ -169,7 +152,6 @@ export function App() {
       let effectiveFileId = fileId;
 
       if (!remoteManifest) {
-        // Brand-new pin-board-sync-folder: initialize immediately
         effectiveManifest = localCached ?? createEmptyManifest([]);
         effectiveFileId = await writeDriveManifest(
           token,
@@ -496,10 +478,16 @@ export function App() {
         let thumbnailMimeType = existingCard?.thumbnailMimeType;
         let thumbnailSource = existingCard?.thumbnailSource;
 
+        const detectedSocial =
+          payload.cardType === 'social' && payload.url
+            ? detectSocialProfile(payload.url)
+            : null;
+
         const shouldUpdateThumbnail = !isEditing || payload.thumbnailMode !== 'keep';
 
         if (shouldUpdateThumbnail) {
           const resolved = await resolveThumbnailBlob({
+            cardType: payload.cardType,
             file: payload.thumbnailMode === 'upload' ? payload.thumbnailFile : null,
             customThumbnailUrl:
               payload.thumbnailMode === 'url' ? payload.customThumbnailUrl : undefined,
@@ -548,8 +536,16 @@ export function App() {
           }
         }
 
+        const platform =
+          payload.cardType === 'photo'
+            ? 'Photo Note'
+            : payload.cardType === 'social'
+              ? detectedSocial?.platformName || 'Social Link'
+              : detectPlatform(payload.url);
+
         const nextCard: VideoCard = {
           id: cardId,
+          cardType: payload.cardType,
           title: payload.title,
           description: payload.description,
           url: payload.url,
@@ -560,8 +556,10 @@ export function App() {
           thumbnailSource,
           categories: payload.categories,
           tint: payload.tint,
+          rating: clampRating(payload.rating),
           duration: payload.duration,
-          platform: detectPlatform(payload.url),
+          platform,
+          socialHandle: detectedSocial?.handle ?? existingCard?.socialHandle,
           createdAt: existingCard?.createdAt || now,
           updatedAt: now,
         };
@@ -572,6 +570,7 @@ export function App() {
 
         const nextManifest: ReelboardManifest = {
           ...manifestRef.current,
+          schemaVersion: 2,
           revision: manifestRef.current.revision + 1,
           updatedAt: now,
           cards: nextCards,
@@ -606,6 +605,41 @@ export function App() {
     [authMode, ensureValidToken, pushManifestToDrive, showToast],
   );
 
+  const handleRateCard = useCallback(
+    async (cardId: string, nextRating: number) => {
+      const clamped = clampRating(nextRating);
+      const now = new Date().toISOString();
+      const target = manifestRef.current.cards.find((c) => c.id === cardId);
+      if (!target || target.rating === clamped) return;
+
+      const updatedCard: VideoCard = {
+        ...target,
+        rating: clamped,
+        updatedAt: now,
+      };
+
+      const nextManifest: ReelboardManifest = {
+        ...manifestRef.current,
+        schemaVersion: 2,
+        revision: manifestRef.current.revision + 1,
+        updatedAt: now,
+        cards: manifestRef.current.cards.map((c) => (c.id === cardId ? updatedCard : c)),
+      };
+
+      setManifest(nextManifest);
+      setActiveCardState((prev) =>
+        prev && prev.card.id === cardId ? { ...prev, card: updatedCard } : prev,
+      );
+
+      try {
+        await pushManifestToDrive(nextManifest);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to sync rating', true);
+      }
+    },
+    [pushManifestToDrive, showToast],
+  );
+
   const handleDeleteCard = useCallback(
     async (id: string) => {
       const target = manifestRef.current.cards.find((c) => c.id === id);
@@ -623,6 +657,7 @@ export function App() {
 
         const nextManifest: ReelboardManifest = {
           ...manifestRef.current,
+          schemaVersion: 2,
           revision: manifestRef.current.revision + 1,
           updatedAt: now,
           cards: manifestRef.current.cards.filter((c) => c.id !== id),
@@ -651,6 +686,7 @@ export function App() {
     const now = new Date().toISOString();
     const seeded: ReelboardManifest = {
       ...manifestRef.current,
+      schemaVersion: 2,
       revision: manifestRef.current.revision + 1,
       updatedAt: now,
       cards: SEED_CARDS,
@@ -660,7 +696,7 @@ export function App() {
     setSearchQuery('');
     try {
       await pushManifestToDrive(seeded);
-      showToast('Loaded sample video cards');
+      showToast('Loaded sample cards');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to sync samples', true);
     }
@@ -698,6 +734,8 @@ export function App() {
         card.title.toLowerCase().includes(q) ||
         card.description.toLowerCase().includes(q) ||
         card.url.toLowerCase().includes(q) ||
+        (card.platform || '').toLowerCase().includes(q) ||
+        (card.socialHandle || '').toLowerCase().includes(q) ||
         card.categories.some((c) => c.toLowerCase().includes(q))
       );
     });
@@ -707,6 +745,37 @@ export function App() {
     const rect = element.getBoundingClientRect();
     setActiveCardState({ card, sourceRect: rect });
   }, []);
+
+  const handleOpenRandomCard = useCallback(() => {
+    if (filteredCards.length === 0) {
+      showToast('No cards in the current category to pick from', true);
+      return;
+    }
+
+    const pool =
+      filteredCards.length > 1 && lastRandomCardIdRef.current
+        ? filteredCards.filter((c) => c.id !== lastRandomCardIdRef.current)
+        : filteredCards;
+
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    lastRandomCardIdRef.current = picked.id;
+
+    const cardEl = cardRefs.current.get(picked.id);
+    if (cardEl) {
+      cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      window.requestAnimationFrame(() => {
+        const rect = cardEl.getBoundingClientRect();
+        setActiveCardState({ card: picked, sourceRect: rect });
+      });
+    } else {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      setActiveCardState({
+        card: picked,
+        sourceRect: new DOMRect(vw / 2 - 150, vh / 2 - 180, 300, 360),
+      });
+    }
+  }, [filteredCards, showToast]);
 
   return (
     <>
@@ -739,7 +808,7 @@ export function App() {
               <div>
                 <h1 className="brand-title">
                   <span>Reelboard</span>
-                  <span className="brand-serif">video notes</span>
+                  <span className="brand-serif">pinboard</span>
                 </h1>
                 <p className="brand-subtitle">
                   {cards.length} {cards.length === 1 ? 'card' : 'cards'} •{' '}
@@ -761,7 +830,7 @@ export function App() {
                   placeholder="Search titles, notes, links..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  aria-label="Search video cards"
+                  aria-label="Search cards"
                 />
                 {searchQuery && (
                   <button
@@ -775,24 +844,18 @@ export function App() {
                 )}
               </div>
 
-              <div className="segmented-toggle" role="group" aria-label="Category display style">
-                <button
-                  type="button"
-                  className={`segmented-btn ${categoryStyle === 'bubbles' ? 'is-active' : ''}`}
-                  onClick={() => setCategoryStyle('bubbles')}
-                >
-                  Bubbles
-                </button>
-                <button
-                  type="button"
-                  className={`segmented-btn ${categoryStyle === 'bars' ? 'is-active' : ''}`}
-                  onClick={() => setCategoryStyle('bars')}
-                >
-                  Bars
-                </button>
-              </div>
-
               <div className="sync-action-group">
+                <button
+                  type="button"
+                  className="secondary-glass-btn header-action-btn"
+                  onClick={handleOpenRandomCard}
+                  disabled={filteredCards.length === 0}
+                  title={`Open a random card in "${selectedCategory}"`}
+                >
+                  <ShuffleIcon />
+                  <span>Random</span>
+                </button>
+
                 <button
                   type="button"
                   className="secondary-glass-btn header-action-btn"
@@ -852,7 +915,7 @@ export function App() {
                 }}
               >
                 <PlusIcon />
-                Add Video
+                Add Card
               </button>
             </div>
           </header>
@@ -891,9 +954,9 @@ export function App() {
                     key={card.id}
                     card={card}
                     accessToken={accessToken}
-                    categoryStyle={categoryStyle}
                     isHidden={activeCardState?.card.id === card.id}
                     onSelect={handleSelectCard}
+                    onRate={handleRateCard}
                     registerRef={registerCardRef}
                   />
                 ))}
@@ -903,11 +966,11 @@ export function App() {
                 <h3>
                   {cards.length === 0
                     ? `Your "${DRIVE_ROOT_FOLDER_NAME}" pinboard is ready`
-                    : 'No matching video cards'}
+                    : 'No matching cards'}
                 </h3>
                 <p>
                   {cards.length === 0
-                    ? 'Add your first video link or load the sample collection to test the grid.'
+                    ? 'Add your first video link, photo note, or social media card, or load the sample collection.'
                     : 'Try clearing your search or switching category filters.'}
                 </p>
                 <div
@@ -948,7 +1011,7 @@ export function App() {
                     }}
                   >
                     <PlusIcon />
-                    Add Video
+                    Add Card
                   </button>
                 </div>
               </div>
@@ -972,7 +1035,6 @@ export function App() {
           card={activeCardState.card}
           accessToken={accessToken}
           sourceRect={activeCardState.sourceRect}
-          categoryStyle={categoryStyle}
           getTargetRect={getTargetRect}
           onCloseComplete={() => setActiveCardState(null)}
           onEdit={(card) => {
@@ -981,6 +1043,7 @@ export function App() {
             setFormOpen(true);
           }}
           onDelete={handleDeleteCard}
+          onRate={handleRateCard}
         />
       )}
 

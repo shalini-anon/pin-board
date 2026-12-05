@@ -7,10 +7,11 @@ export type CardTint =
   | 'indigo'
   | 'coral';
 
-export type CategoryStyle = 'bubbles' | 'bars';
+export type CardType = 'video' | 'photo' | 'social';
 
 export interface VideoCard {
   id: string;
+  cardType: CardType;
   title: string;
   description: string;
   url: string;
@@ -18,11 +19,13 @@ export interface VideoCard {
   thumbnailFileId?: string;
   thumbnailFileName?: string;
   thumbnailMimeType?: string;
-  thumbnailSource?: 'auto' | 'upload' | 'url' | 'svg-fallback' | 'seed';
+  thumbnailSource?: 'auto' | 'upload' | 'url' | 'svg-fallback' | 'social-icon' | 'seed';
   categories: string[];
   tint: CardTint;
+  rating: number;
   duration?: string;
   platform?: string;
+  socialHandle?: string;
   createdAt: string;
   updatedAt: string;
 }

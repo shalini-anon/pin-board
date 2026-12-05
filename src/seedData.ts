@@ -3,6 +3,7 @@ import type { VideoCard } from './types';
 export const SEED_CARDS: VideoCard[] = [
   {
     id: 'card-1',
+    cardType: 'video',
     title: 'Signed Distance Fields & Raymarching Reflections',
     description:
       'Key takeaways from Inigo Quilez’s smooth minimum blending walkthrough:\n\n• 04:15 — Polynomial smin() gives buttery organic transitions without expensive mesh boolean ops.\n• 11:40 — Fresnel + dual-lobe specular approximation makes surfaces feel like liquid glass.\n• 18:05 — Domain repetition trick for infinite architectural corridors at 120fps.',
@@ -11,6 +12,7 @@ export const SEED_CARDS: VideoCard[] = [
     thumbnailSource: 'seed',
     categories: ['Shaders', 'Graphics', 'Math'],
     tint: 'cyan',
+    rating: 9,
     duration: '24:18',
     platform: 'YouTube',
     createdAt: '2026-12-01T18:30:00Z',
@@ -18,6 +20,7 @@ export const SEED_CARDS: VideoCard[] = [
   },
   {
     id: 'card-2',
+    cardType: 'video',
     title: 'Tactile Micro-Interactions in Spatial Mobile UI',
     description:
       'Vertical breakdown of gesture-driven sheet physics and shared-element transitions.\n\nNotice how the backdrop dims progressively with drag velocity while the card border luminance sharpens as it lifts off the grid plane.',
@@ -26,6 +29,7 @@ export const SEED_CARDS: VideoCard[] = [
     thumbnailSource: 'seed',
     categories: ['Motion', 'UI Design'],
     tint: 'violet',
+    rating: 8,
     duration: '0:58',
     platform: 'YouTube Shorts',
     createdAt: '2026-12-02T09:15:00Z',
@@ -33,6 +37,7 @@ export const SEED_CARDS: VideoCard[] = [
   },
   {
     id: 'card-3',
+    cardType: 'video',
     title: 'Dieter Rams: Ten Principles for Good Design (1987 Archive)',
     description:
       'Classic 4:3 archival interview on restraint, honest materials, and quiet interfaces.\n\n“Good design is as little design as possible. Less, but better — because it concentrates on the essential aspects, and the products are not burdened with non-essentials.”',
@@ -41,6 +46,7 @@ export const SEED_CARDS: VideoCard[] = [
     thumbnailSource: 'seed',
     categories: ['Design', 'Archive', 'Philosophy'],
     tint: 'amber',
+    rating: 10,
     duration: '31:04',
     platform: 'Vimeo',
     createdAt: '2026-12-02T14:40:00Z',
@@ -48,21 +54,23 @@ export const SEED_CARDS: VideoCard[] = [
   },
   {
     id: 'card-4',
-    title: 'Spring Physics vs Cubic Bezier Curves for Card Morphs',
+    cardType: 'photo',
+    title: 'Rim Lighting & Frosted Acrylic Moodboard Frame',
     description:
-      'Square-format visual essay comparing critically damped springs against asymmetric cubic-bezier curves.\n\n• Use spring curves when interrupting mid-flight (close during open).\n• Keep scale transforms anchored cleanly so text never wobbles during FLIP interpolation.',
-    url: 'https://www.instagram.com/reel/spring-physics',
-    thumbnailUrl: './thumbs/spring-1x1.svg',
+      'Saved photo reference (no link) for dual-edge specular highlights and subtle shadow falloff.',
+    url: '',
+    thumbnailUrl: './thumbs/lighting-3x4.svg',
     thumbnailSource: 'seed',
-    categories: ['Animation', 'Motion', 'Frontend'],
-    tint: 'emerald',
-    duration: '3:42',
-    platform: 'Instagram',
+    categories: ['Photography', 'Lighting'],
+    tint: 'indigo',
+    rating: 7,
+    platform: 'Photo Note',
     createdAt: '2026-12-03T11:20:00Z',
     updatedAt: '2026-12-03T11:20:00Z',
   },
   {
     id: 'card-5',
+    cardType: 'video',
     title: 'Anamorphic Halation & Film Emulation in DaVinci Resolve',
     description:
       'Ultrawide 21:9 color grading study on separating shadow density from warm highlight bloom.\n\nNotes for personal LUT:\n- Lift shadows slightly toward cool slate (#0b101b)\n- Keep skin tones clean with qualifier feather at 45%\n- Subtle 35mm grain overlay at 12% opacity.',
@@ -71,6 +79,7 @@ export const SEED_CARDS: VideoCard[] = [
     thumbnailSource: 'seed',
     categories: ['Cinematography', 'Color'],
     tint: 'rose',
+    rating: 8,
     duration: '18:50',
     platform: 'Vimeo',
     createdAt: '2026-12-03T20:05:00Z',
@@ -78,21 +87,24 @@ export const SEED_CARDS: VideoCard[] = [
   },
   {
     id: 'card-6',
-    title: 'Dual Rim Lighting & Translucent Diffusers in Small Studios',
+    cardType: 'video',
+    title: 'Spring Physics vs Cubic Bezier Curves for Card Morphs',
     description:
-      'Portrait lighting setup using a single softbox + frosted acrylic sheet to carve crisp edge highlights on dark backgrounds.\n\nGreat reference for dark-mode product photography and glass refraction studies.',
-    url: 'https://www.youtube.com/watch?v=lighting-study',
-    thumbnailUrl: './thumbs/lighting-3x4.svg',
+      'Square-format visual essay comparing critically damped springs against asymmetric cubic-bezier curves.',
+    url: 'https://www.instagram.com/reel/spring-physics',
+    thumbnailUrl: './thumbs/spring-1x1.svg',
     thumbnailSource: 'seed',
-    categories: ['Photography', 'Lighting'],
-    tint: 'indigo',
-    duration: '12:10',
-    platform: 'YouTube',
+    categories: ['Animation', 'Motion', 'Frontend'],
+    tint: 'emerald',
+    rating: 5,
+    duration: '3:42',
+    platform: 'Instagram',
     createdAt: '2026-12-04T08:00:00Z',
     updatedAt: '2026-12-04T08:00:00Z',
   },
   {
     id: 'card-7',
+    cardType: 'video',
     title: 'Analog Tape Saturation & Ambient Foley Layering',
     description:
       'Session breakdown showing how subtle wow/flutter and low-pass filtered room tone glue sparse synth pads together.\n\nTimestamp 07:32 has the exact parallel compression chain for warm sub-bass without muddiness.',
@@ -101,6 +113,7 @@ export const SEED_CARDS: VideoCard[] = [
     thumbnailSource: 'seed',
     categories: ['Sound Design', 'Music'],
     tint: 'coral',
+    rating: 6,
     duration: '16:45',
     platform: 'YouTube',
     createdAt: '2026-12-04T12:10:00Z',
@@ -108,6 +121,7 @@ export const SEED_CARDS: VideoCard[] = [
   },
   {
     id: 'card-8',
+    cardType: 'video',
     title: 'Crafting Liquid Glass Surfaces for Dark Interfaces',
     description:
       'Design systems talk covering multi-layered backdrop blur, specular 1px top-edge borders, and chromatic ambient backlights.\n\nKey rule: Glass needs subtle depth behind it — pair translucent cards with slow, low-contrast ambient gradients.',
@@ -116,6 +130,7 @@ export const SEED_CARDS: VideoCard[] = [
     thumbnailSource: 'seed',
     categories: ['UI Design', 'Systems', 'CSS'],
     tint: 'cyan',
+    rating: 9,
     duration: '22:08',
     platform: 'YouTube',
     createdAt: '2026-12-04T15:50:00Z',

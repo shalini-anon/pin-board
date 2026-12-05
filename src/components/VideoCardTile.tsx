@@ -1,14 +1,15 @@
-import { useState, type CSSProperties } from 'react';
+import { useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { useThumbnailSrc } from '../hooks/useThumbnailSrc';
 import { CARD_TINTS, getCategoryColor } from '../tints';
-import type { CategoryStyle, VideoCard } from '../types';
+import type { VideoCard } from '../types';
+import { StarRating } from './StarRating';
 
 interface VideoCardTileProps {
   card: VideoCard;
   accessToken: string | null;
-  categoryStyle: CategoryStyle;
   isHidden: boolean;
   onSelect: (card: VideoCard, element: HTMLElement) => void;
+  onRate: (cardId: string, nextRating: number) => void;
   registerRef: (id: string, el: HTMLElement | null) => void;
 }
 
@@ -27,9 +28,9 @@ function formatRatioLabel(width: number, height: number): string {
 export function VideoCardTile({
   card,
   accessToken,
-  categoryStyle,
   isHidden,
   onSelect,
+  onRate,
   registerRef,
 }: VideoCardTileProps) {
   const tint = CARD_TINTS[card.tint] ?? CARD_TINTS.cyan;
@@ -46,14 +47,32 @@ export function VideoCardTile({
     '--card-glow-hover': tint.glowHover,
   } as CSSProperties;
 
+  const badgeText =
+    card.duration ||
+    (card.cardType === 'photo'
+      ? 'PHOTO'
+      : card.cardType === 'social'
+        ? card.platform || 'SOCIAL'
+        : undefined);
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onSelect(card, e.currentTarget);
+    }
+  };
+
   return (
-    <button
-      type="button"
+    <article
+      role="button"
+      tabIndex={0}
       ref={(el) => registerRef(card.id, el)}
       className={`video-card ${isHidden ? 'is-hidden-for-modal' : ''}`}
       style={styleVars}
       onClick={(e) => onSelect(card, e.currentTarget)}
-      aria-label={`Open video note: ${card.title}`}
+      onKeyDown={handleKeyDown}
+      aria-label={`Open note: ${card.title}`}
     >
       <div className="card-media-stage">
         <div className="card-thumb-frame">
@@ -70,54 +89,40 @@ export function VideoCardTile({
             onError={() => setImgError(true)}
           />
           {ratioLabel && <span className="thumb-aspect-chip">{ratioLabel}</span>}
-          {card.duration && <span className="thumb-meta-chip">{card.duration}</span>}
+          {badgeText && <span className="thumb-meta-chip">{badgeText}</span>}
         </div>
       </div>
 
       <div className="card-details">
         <h3 className="card-title">{card.title}</h3>
 
-        {categoryStyle === 'bubbles' ? (
-          <div className="category-list" aria-label="Categories">
-            {card.categories.slice(0, 3).map((cat) => {
-              const color = getCategoryColor(cat);
-              return (
-                <span key={cat} className="category-bubble">
-                  <span
-                    className="category-bubble-dot"
-                    style={{
-                      backgroundColor: color,
-                      boxShadow: `0 0 8px ${color}`,
-                    }}
-                  />
-                  {cat}
-                </span>
-              );
-            })}
-            {card.categories.length > 3 && (
-              <span className="category-bubble">+{card.categories.length - 3}</span>
-            )}
-          </div>
-        ) : (
-          <div className="category-bars" aria-label="Categories">
-            {card.categories.slice(0, 3).map((cat) => {
-              const color = getCategoryColor(cat);
-              return (
-                <div key={cat} className="category-bar-item" title={cat}>
-                  <div
-                    className="category-bar-line"
-                    style={{
-                      backgroundColor: color,
-                      boxShadow: `0 0 10px ${color}66`,
-                    }}
-                  />
-                  <span className="category-bar-label">{cat}</span>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <StarRating
+          value={card.rating ?? 5}
+          variant="compact"
+          onChange={(next) => onRate(card.id, next)}
+        />
+
+        <div className="category-list" aria-label="Categories">
+          {card.categories.slice(0, 3).map((cat) => {
+            const color = getCategoryColor(cat);
+            return (
+              <span key={cat} className="category-bubble">
+                <span
+                  className="category-bubble-dot"
+                  style={{
+                    backgroundColor: color,
+                    boxShadow: `0 0 8px ${color}`,
+                  }}
+                />
+                {cat}
+              </span>
+            );
+          })}
+          {card.categories.length > 3 && (
+            <span className="category-bubble">+{card.categories.length - 3}</span>
+          )}
+        </div>
       </div>
-    </button>
+    </article>
   );
 }

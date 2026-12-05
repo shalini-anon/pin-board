@@ -8,7 +8,7 @@ import {
 } from 'react';
 import { useThumbnailSrc } from '../hooks/useThumbnailSrc';
 import { CARD_TINTS, getCategoryColor } from '../tints';
-import type { CategoryStyle, VideoCard } from '../types';
+import type { VideoCard } from '../types';
 import { detectPlatform, extractYouTubeId, getDisplayDomain } from '../utils';
 import {
   CheckIcon,
@@ -20,27 +20,28 @@ import {
   PlayIcon,
   TrashIcon,
 } from './Icons';
+import { StarRating } from './StarRating';
 
 interface ExpandedCardModalProps {
   card: VideoCard;
   accessToken: string | null;
   sourceRect: DOMRect;
-  categoryStyle: CategoryStyle;
   getTargetRect: (id: string) => DOMRect | null;
   onCloseComplete: () => void;
   onEdit: (card: VideoCard) => void;
   onDelete: (id: string) => void;
+  onRate: (cardId: string, nextRating: number) => void;
 }
 
 export function ExpandedCardModal({
   card,
   accessToken,
   sourceRect,
-  categoryStyle,
   getTargetRect,
   onCloseComplete,
   onEdit,
   onDelete,
+  onRate,
 }: ExpandedCardModalProps) {
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const modalCardRef = useRef<HTMLDivElement | null>(null);
@@ -55,8 +56,12 @@ export function ExpandedCardModal({
   const [imgError, setImgError] = useState(false);
 
   const tint = CARD_TINTS[card.tint] ?? CARD_TINTS.cyan;
-  const ytId = extractYouTubeId(card.url);
-  const platform = card.platform || detectPlatform(card.url);
+  const hasLink = Boolean(card.url && card.url.trim());
+  const ytId = hasLink && card.cardType === 'video' ? extractYouTubeId(card.url) : null;
+  const platform =
+    card.cardType === 'photo'
+      ? 'Photo Note'
+      : card.platform || (hasLink ? detectPlatform(card.url) : 'Note');
 
   const styleVars = {
     '--card-rgb': tint.rgb,
@@ -238,6 +243,7 @@ export function ExpandedCardModal({
   }, [handleClose]);
 
   const handleCopyLink = async () => {
+    if (!hasLink) return;
     try {
       await navigator.clipboard.writeText(card.url);
       setCopied(true);
@@ -354,89 +360,78 @@ export function ExpandedCardModal({
           <div ref={bodyRef} className="expanded-body">
             <div className="expanded-meta-row">
               <span className="platform-tag">{platform}</span>
+              {card.socialHandle && <span>{card.socialHandle}</span>}
               {card.duration && <span>{card.duration}</span>}
               {formattedDate && <span>Saved {formattedDate}</span>}
             </div>
 
             <h2 className="expanded-title">{card.title}</h2>
 
+            <StarRating
+              value={card.rating ?? 5}
+              variant="expanded"
+              onChange={(next) => onRate(card.id, next)}
+            />
+
             {card.categories.length > 0 && (
               <div className="expanded-categories">
-                {categoryStyle === 'bubbles'
-                  ? card.categories.map((cat) => {
-                      const color = getCategoryColor(cat);
-                      return (
-                        <span key={cat} className="category-bubble">
-                          <span
-                            className="category-bubble-dot"
-                            style={{
-                              backgroundColor: color,
-                              boxShadow: `0 0 8px ${color}`,
-                            }}
-                          />
-                          {cat}
-                        </span>
-                      );
-                    })
-                  : card.categories.map((cat) => {
-                      const color = getCategoryColor(cat);
-                      return (
-                        <div
-                          key={cat}
-                          className="category-bar-item"
-                          style={{ flex: '0 1 130px' }}
-                        >
-                          <div
-                            className="category-bar-line"
-                            style={{
-                              backgroundColor: color,
-                              boxShadow: `0 0 10px ${color}66`,
-                            }}
-                          />
-                          <span className="category-bar-label">{cat}</span>
-                        </div>
-                      );
-                    })}
+                {card.categories.map((cat) => {
+                  const color = getCategoryColor(cat);
+                  return (
+                    <span key={cat} className="category-bubble">
+                      <span
+                        className="category-bubble-dot"
+                        style={{
+                          backgroundColor: color,
+                          boxShadow: `0 0 8px ${color}`,
+                        }}
+                      />
+                      {cat}
+                    </span>
+                  );
+                })}
               </div>
             )}
 
             <p className="expanded-description">
-              {card.description || 'No notes added yet for this video link.'}
+              {card.description || 'No notes added yet for this card.'}
             </p>
 
-            <div className="expanded-link-row">
-              <a
-                href={card.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="video-url-anchor"
-                title={card.url}
-              >
-                <LinkIcon style={{ flexShrink: 0 }} />
-                <span>{getDisplayDomain(card.url)}</span>
-              </a>
-
-              <div className="link-actions">
-                <button
-                  type="button"
-                  className="secondary-glass-btn"
-                  onClick={handleCopyLink}
-                >
-                  {copied ? <CheckIcon /> : <CopyIcon />}
-                  {copied ? 'Copied' : 'Copy Link'}
-                </button>
+            {hasLink && (
+              <div className="expanded-link-row">
                 <a
                   href={card.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="primary-glass-btn"
-                  style={{ height: '34px', padding: '0 14px', fontSize: '0.78rem' }}
+                  className="video-url-anchor"
+                  title={card.url}
                 >
-                  Open Video
-                  <ExternalLinkIcon />
+                  <LinkIcon style={{ flexShrink: 0 }} />
+                  <span>{getDisplayDomain(card.url)}</span>
                 </a>
+
+                <div className="link-actions">
+                  <button
+                    type="button"
+                    className="secondary-glass-btn"
+                    onClick={handleCopyLink}
+                  >
+                    {copied ? <CheckIcon /> : <CopyIcon />}
+                    {copied ? 'Copied' : 'Copy Link'}
+                  </button>
+                  <a
+                    href={card.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="primary-glass-btn"
+                    style={{ height: '34px', padding: '0 14px', fontSize: '0.78rem' }}
+                  >
+                    {card.cardType === 'social' ? 'Open Profile' : 'Open Video'}
+                    <ExternalLinkIcon />
+                  </a>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       </div>

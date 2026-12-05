@@ -1,0 +1,1006 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CardFormModal, type CardFormSubmitPayload } from './components/CardFormModal';
+import { ExpandedCardModal } from './components/ExpandedCardModal';
+import { GoogleLoginScreen } from './components/GoogleLoginScreen';
+import {
+  BackupIcon,
+  BrandFilmIcon,
+  CloseIcon,
+  CloudIcon,
+  PlusIcon,
+  SearchIcon,
+  SyncIcon,
+} from './components/Icons';
+import { VideoCardTile } from './components/VideoCardTile';
+import { SEED_CARDS } from './seedData';
+import {
+  clearStoredSession,
+  fetchGoogleUserProfile,
+  getConfiguredClientId,
+  getStoredSession,
+  requestGoogleAccessToken,
+  revokeGoogleToken,
+  saveStoredSession,
+} from './services/googleAuth';
+import {
+  createBackupOnDrive,
+  deleteDriveFile,
+  DRIVE_ROOT_FOLDER_NAME,
+  DriveAuthError,
+  ensurePinboardFolders,
+  readDriveManifest,
+  uploadThumbnailToDrive,
+  writeDriveManifest,
+  type DriveFolderContext,
+} from './services/googleDrive';
+import {
+  createEmptyManifest,
+  deleteCachedThumbnailBlob,
+  loadManifestFromStore,
+  mergeManifests,
+  putCachedThumbnailBlob,
+  saveManifestToStore,
+} from './services/localStore';
+import { resolveThumbnailBlob } from './services/thumbnailFetcher';
+import { getCategoryColor } from './tints';
+import type {
+  CategoryStyle,
+  GoogleUserProfile,
+  ReelboardManifest,
+  SyncState,
+  VideoCard,
+} from './types';
+import { detectPlatform } from './utils';
+
+const STYLE_STORAGE_KEY = 'reelboard.categoryStyle.v1';
+
+interface ActiveCardState {
+  card: VideoCard;
+  sourceRect: DOMRect;
+}
+
+export function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [authMode, setAuthMode] = useState<'unauthenticated' | 'google-drive' | 'local-demo'>(
+    'unauthenticated',
+  );
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [tokenExpiresAt, setTokenExpiresAt] = useState<number>(0);
+  const [userProfile, setUserProfile] = useState<GoogleUserProfile | null>(null);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+
+  const [manifest, setManifest] = useState<ReelboardManifest>(() => createEmptyManifest([]));
+  const [syncState, setSyncState] = useState<SyncState>({
+    mode: 'local-demo',
+    state: 'idle',
+    folderName: DRIVE_ROOT_FOLDER_NAME,
+    folderId: null,
+    lastSyncedAt: null,
+    lastBackupAt: null,
+  });
+
+  const [categoryStyle, setCategoryStyle] = useState<CategoryStyle>(() => {
+    try {
+      const saved = localStorage.getItem(STYLE_STORAGE_KEY);
+      if (saved === 'bars' || saved === 'bubbles') return saved;
+    } catch {
+      // ignore
+    }
+    return 'bubbles';
+  });
+
+  const [isBackingUp, setIsBackingUp] = useState(false);
+  const [isSavingCard, setIsSavingCard] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [activeCardState, setActiveCardState] = useState<ActiveCardState | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingCard, setEditingCard] = useState<VideoCard | null>(null);
+
+  const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const folderCtxRef = useRef<DriveFolderContext | null>(null);
+  const manifestFileIdRef = useRef<string | null>(null);
+  const manifestRef = useRef<ReelboardManifest>(manifest);
+  const pendingFlushRef = useRef<boolean>(false);
+  const accessTokenRef = useRef<string | null>(accessToken);
+  const toastTimerRef = useRef<number | null>(null);
+
+  manifestRef.current = manifest;
+  accessTokenRef.current = accessToken;
+
+  const userScopeKey = userProfile?.email ? `drive:${userProfile.email}` : 'local-demo';
+
+  const showToast = useCallback((text: string, isError = false) => {
+    setToast({ text, isError });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+    }, 3600);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STYLE_STORAGE_KEY, categoryStyle);
+    } catch {
+      // ignore
+    }
+  }, [categoryStyle]);
+
+  const ensureValidToken = useCallback(async (): Promise<string> => {
+    const current = accessTokenRef.current;
+    if (current && Date.now() < tokenExpiresAt - 45_000) {
+      return current;
+    }
+    const clientId = getConfiguredClientId();
+    if (!clientId) {
+      throw new DriveAuthError('Google OAuth Client ID is missing.');
+    }
+    const refreshed = await requestGoogleAccessToken(clientId, '');
+    setAccessToken(refreshed.accessToken);
+    setTokenExpiresAt(refreshed.expiresAt);
+    accessTokenRef.current = refreshed.accessToken;
+    saveStoredSession(refreshed.accessToken, refreshed.expiresAt, userProfile);
+    return refreshed.accessToken;
+  }, [tokenExpiresAt, userProfile]);
+
+  const initializeDriveForSession = useCallback(
+    async (token: string, profile: GoogleUserProfile | null) => {
+      const scope = profile?.email ? `drive:${profile.email}` : 'drive:default';
+      setSyncState((prev) => ({
+        ...prev,
+        mode: 'google-drive',
+        state: 'syncing',
+      }));
+
+      const folders = await ensurePinboardFolders(token);
+      folderCtxRef.current = folders;
+
+      const localCached = await loadManifestFromStore(scope);
+      const { fileId, manifest: remoteManifest } = await readDriveManifest(
+        token,
+        folders.rootFolderId,
+      );
+
+      let effectiveManifest: ReelboardManifest;
+      let effectiveFileId = fileId;
+
+      if (!remoteManifest) {
+        // Brand-new pin-board-sync-folder: initialize immediately
+        effectiveManifest = localCached ?? createEmptyManifest([]);
+        effectiveFileId = await writeDriveManifest(
+          token,
+          folders.rootFolderId,
+          effectiveManifest,
+          null,
+        );
+        showToast(
+          folders.createdNew
+            ? `Created "${DRIVE_ROOT_FOLDER_NAME}" in your Google Drive`
+            : `Initialized "${DRIVE_ROOT_FOLDER_NAME}" in your Google Drive`,
+        );
+      } else if (localCached) {
+        effectiveManifest = mergeManifests(localCached, remoteManifest);
+        effectiveFileId = await writeDriveManifest(
+          token,
+          folders.rootFolderId,
+          effectiveManifest,
+          fileId,
+        );
+      } else {
+        effectiveManifest = remoteManifest;
+      }
+
+      manifestFileIdRef.current = effectiveFileId;
+      await saveManifestToStore(scope, effectiveManifest);
+      setManifest(effectiveManifest);
+      pendingFlushRef.current = false;
+
+      const syncedAt = new Date().toISOString();
+      setSyncState({
+        mode: 'google-drive',
+        state: 'synced',
+        folderName: DRIVE_ROOT_FOLDER_NAME,
+        folderId: folders.rootFolderId,
+        lastSyncedAt: syncedAt,
+        lastBackupAt: effectiveManifest.lastBackupAt ?? null,
+      });
+    },
+    [showToast],
+  );
+
+  // Resume session on load if still valid
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const stored = getStoredSession();
+      if (!stored) {
+        setAuthReady(true);
+        return;
+      }
+      setAccessToken(stored.accessToken);
+      setTokenExpiresAt(stored.expiresAt);
+      setUserProfile(stored.user);
+      setAuthMode('google-drive');
+      setAuthReady(true);
+      try {
+        await initializeDriveForSession(stored.accessToken, stored.user);
+      } catch (err) {
+        if (!cancelled) {
+          clearStoredSession();
+          setAuthMode('unauthenticated');
+          setAccessToken(null);
+          setLoginError(
+            err instanceof Error ? err.message : 'Session expired. Please sign in again.',
+          );
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [initializeDriveForSession]);
+
+  // End-of-session sync flush when hiding or closing the tab
+  useEffect(() => {
+    const flushOnExit = () => {
+      if (
+        authMode !== 'google-drive' ||
+        !pendingFlushRef.current ||
+        !accessTokenRef.current ||
+        !folderCtxRef.current
+      ) {
+        return;
+      }
+      pendingFlushRef.current = false;
+      void writeDriveManifest(
+        accessTokenRef.current,
+        folderCtxRef.current.rootFolderId,
+        manifestRef.current,
+        manifestFileIdRef.current,
+        { keepalive: true },
+      );
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushOnExit();
+      }
+    };
+
+    window.addEventListener('pagehide', flushOnExit);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushOnExit);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [authMode]);
+
+  const handleSignIn = useCallback(
+    async (clientId: string) => {
+      setIsSigningIn(true);
+      setLoginError(null);
+      try {
+        const { accessToken: token, expiresAt } = await requestGoogleAccessToken(
+          clientId,
+          'select_account',
+        );
+        const profile = await fetchGoogleUserProfile(token);
+        saveStoredSession(token, expiresAt, profile);
+
+        setAccessToken(token);
+        setTokenExpiresAt(expiresAt);
+        setUserProfile(profile);
+        setAuthMode('google-drive');
+
+        await initializeDriveForSession(token, profile);
+      } catch (err) {
+        setAuthMode('unauthenticated');
+        setLoginError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+      } finally {
+        setIsSigningIn(false);
+      }
+    },
+    [initializeDriveForSession],
+  );
+
+  const handleContinueLocal = useCallback(async () => {
+    const local = await loadManifestFromStore('local-demo');
+    const initial = local ?? createEmptyManifest(SEED_CARDS);
+    await saveManifestToStore('local-demo', initial);
+    setManifest(initial);
+    setAuthMode('local-demo');
+    setSyncState({
+      mode: 'local-demo',
+      state: 'idle',
+      folderName: DRIVE_ROOT_FOLDER_NAME,
+      folderId: null,
+      lastSyncedAt: null,
+      lastBackupAt: initial.lastBackupAt ?? null,
+    });
+  }, []);
+
+  const handleSignOut = useCallback(() => {
+    if (accessTokenRef.current) {
+      revokeGoogleToken(accessTokenRef.current);
+    }
+    folderCtxRef.current = null;
+    manifestFileIdRef.current = null;
+    pendingFlushRef.current = false;
+    setAccessToken(null);
+    setTokenExpiresAt(0);
+    setUserProfile(null);
+    setActiveCardState(null);
+    setAuthMode('unauthenticated');
+    setManifest(createEmptyManifest([]));
+  }, []);
+
+  const pushManifestToDrive = useCallback(
+    async (nextManifest: ReelboardManifest) => {
+      await saveManifestToStore(userScopeKey, nextManifest);
+      if (authMode !== 'google-drive') return;
+
+      pendingFlushRef.current = true;
+      setSyncState((prev) => ({ ...prev, state: 'syncing' }));
+      try {
+        const token = await ensureValidToken();
+        const folders = folderCtxRef.current ?? (await ensurePinboardFolders(token));
+        folderCtxRef.current = folders;
+
+        const updatedFileId = await writeDriveManifest(
+          token,
+          folders.rootFolderId,
+          nextManifest,
+          manifestFileIdRef.current,
+        );
+        manifestFileIdRef.current = updatedFileId;
+        pendingFlushRef.current = false;
+
+        setSyncState({
+          mode: 'google-drive',
+          state: 'synced',
+          folderName: DRIVE_ROOT_FOLDER_NAME,
+          folderId: folders.rootFolderId,
+          lastSyncedAt: new Date().toISOString(),
+          lastBackupAt: nextManifest.lastBackupAt ?? null,
+        });
+      } catch (err) {
+        setSyncState((prev) => ({
+          ...prev,
+          state: 'error',
+          errorMessage: err instanceof Error ? err.message : 'Drive sync failed',
+        }));
+        throw err;
+      }
+    },
+    [authMode, ensureValidToken, userScopeKey],
+  );
+
+  const handleSync = useCallback(async () => {
+    if (authMode !== 'google-drive') {
+      showToast('Sign in with Google to sync across devices');
+      return;
+    }
+    if (syncState.state === 'syncing') return;
+
+    setSyncState((prev) => ({ ...prev, state: 'syncing' }));
+    try {
+      const token = await ensureValidToken();
+      const folders = folderCtxRef.current ?? (await ensurePinboardFolders(token));
+      folderCtxRef.current = folders;
+
+      const { fileId, manifest: remote } = await readDriveManifest(
+        token,
+        folders.rootFolderId,
+      );
+      const merged = remote ? mergeManifests(manifestRef.current, remote) : { ...manifestRef.current };
+
+      const updatedFileId = await writeDriveManifest(
+        token,
+        folders.rootFolderId,
+        merged,
+        fileId ?? manifestFileIdRef.current,
+      );
+      manifestFileIdRef.current = updatedFileId;
+      pendingFlushRef.current = false;
+
+      await saveManifestToStore(userScopeKey, merged);
+      setManifest(merged);
+      setSyncState({
+        mode: 'google-drive',
+        state: 'synced',
+        folderName: DRIVE_ROOT_FOLDER_NAME,
+        folderId: folders.rootFolderId,
+        lastSyncedAt: new Date().toISOString(),
+        lastBackupAt: merged.lastBackupAt ?? null,
+      });
+      showToast(`Synced ${merged.cards.length} cards with Google Drive`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sync failed';
+      setSyncState((prev) => ({ ...prev, state: 'error', errorMessage: msg }));
+      showToast(msg, true);
+    }
+  }, [authMode, ensureValidToken, showToast, syncState.state, userScopeKey]);
+
+  const handleBackup = useCallback(async () => {
+    if (isBackingUp) return;
+    setIsBackingUp(true);
+    try {
+      let current = manifestRef.current;
+      let backupName = `reelboard-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+
+      if (authMode === 'google-drive') {
+        const token = await ensureValidToken();
+        const folders = folderCtxRef.current ?? (await ensurePinboardFolders(token));
+        folderCtxRef.current = folders;
+
+        const { manifest: remote } = await readDriveManifest(token, folders.rootFolderId);
+        if (remote) {
+          current = mergeManifests(current, remote);
+        }
+        const backup = await createBackupOnDrive(token, folders.backupsFolderId, current);
+        backupName = backup.backupName;
+
+        const withBackupStamp: ReelboardManifest = {
+          ...current,
+          lastBackupAt: backup.createdAt,
+        };
+        await pushManifestToDrive(withBackupStamp);
+        setManifest(withBackupStamp);
+      }
+
+      const blob = new Blob([JSON.stringify(current, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = backupName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      showToast(
+        authMode === 'google-drive'
+          ? `Backup saved to Drive backups/ & downloaded (${backupName})`
+          : `Backup downloaded (${backupName})`,
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Backup failed', true);
+    } finally {
+      setIsBackingUp(false);
+    }
+  }, [authMode, ensureValidToken, isBackingUp, pushManifestToDrive, showToast]);
+
+  const handleSaveCard = useCallback(
+    async (payload: CardFormSubmitPayload, existingId?: string) => {
+      setIsSavingCard(true);
+      setFormError(null);
+
+      try {
+        const now = new Date().toISOString();
+        const isEditing = Boolean(existingId);
+        const existingCard = existingId
+          ? manifestRef.current.cards.find((c) => c.id === existingId)
+          : undefined;
+        const cardId =
+          existingId || `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+        let thumbnailUrl = existingCard?.thumbnailUrl || './thumbs/shader-16x9.svg';
+        let thumbnailFileId = existingCard?.thumbnailFileId;
+        let thumbnailFileName = existingCard?.thumbnailFileName;
+        let thumbnailMimeType = existingCard?.thumbnailMimeType;
+        let thumbnailSource = existingCard?.thumbnailSource;
+
+        const shouldUpdateThumbnail = !isEditing || payload.thumbnailMode !== 'keep';
+
+        if (shouldUpdateThumbnail) {
+          const resolved = await resolveThumbnailBlob({
+            file: payload.thumbnailMode === 'upload' ? payload.thumbnailFile : null,
+            customThumbnailUrl:
+              payload.thumbnailMode === 'url' ? payload.customThumbnailUrl : undefined,
+            videoUrl: payload.url,
+            title: payload.title,
+            tint: payload.tint,
+          });
+
+          const fileName = `${cardId}-${Date.now()}.${resolved.ext}`;
+          const oldFileId = existingCard?.thumbnailFileId;
+
+          if (authMode === 'google-drive') {
+            const token = await ensureValidToken();
+            const folders = folderCtxRef.current ?? (await ensurePinboardFolders(token));
+            folderCtxRef.current = folders;
+
+            const uploaded = await uploadThumbnailToDrive(
+              token,
+              folders.thumbnailsFolderId,
+              fileName,
+              resolved.blob,
+            );
+            await putCachedThumbnailBlob(uploaded.fileId, resolved.blob);
+
+            thumbnailFileId = uploaded.fileId;
+            thumbnailFileName = uploaded.fileName;
+            thumbnailMimeType = uploaded.mimeType;
+            thumbnailUrl = `drive://${uploaded.fileId}`;
+            thumbnailSource = resolved.source;
+
+            if (oldFileId && oldFileId !== uploaded.fileId) {
+              await deleteDriveFile(token, oldFileId);
+              await deleteCachedThumbnailBlob(oldFileId);
+            }
+          } else {
+            const localId = `local_${fileName}`;
+            await putCachedThumbnailBlob(localId, resolved.blob);
+            if (oldFileId && oldFileId !== localId) {
+              await deleteCachedThumbnailBlob(oldFileId);
+            }
+            thumbnailFileId = localId;
+            thumbnailFileName = fileName;
+            thumbnailMimeType = resolved.blob.type;
+            thumbnailUrl = `drive://${localId}`;
+            thumbnailSource = resolved.source;
+          }
+        }
+
+        const nextCard: VideoCard = {
+          id: cardId,
+          title: payload.title,
+          description: payload.description,
+          url: payload.url,
+          thumbnailUrl,
+          thumbnailFileId,
+          thumbnailFileName,
+          thumbnailMimeType,
+          thumbnailSource,
+          categories: payload.categories,
+          tint: payload.tint,
+          duration: payload.duration,
+          platform: detectPlatform(payload.url),
+          createdAt: existingCard?.createdAt || now,
+          updatedAt: now,
+        };
+
+        const nextCards = existingCard
+          ? manifestRef.current.cards.map((c) => (c.id === existingCard.id ? nextCard : c))
+          : [nextCard, ...manifestRef.current.cards];
+
+        const nextManifest: ReelboardManifest = {
+          ...manifestRef.current,
+          revision: manifestRef.current.revision + 1,
+          updatedAt: now,
+          cards: nextCards,
+        };
+
+        setManifest(nextManifest);
+        if (existingCard) {
+          setActiveCardState((prev) =>
+            prev && prev.card.id === existingCard.id ? { ...prev, card: nextCard } : prev,
+          );
+        }
+
+        await pushManifestToDrive(nextManifest);
+        showToast(
+          authMode === 'google-drive'
+            ? existingCard
+              ? 'Card updated & synced to Google Drive'
+              : 'Card saved & synced to Google Drive'
+            : existingCard
+              ? 'Card updated locally'
+              : 'Card saved locally',
+        );
+
+        setFormOpen(false);
+        setEditingCard(null);
+      } catch (err) {
+        setFormError(err instanceof Error ? err.message : 'Failed to save card');
+      } finally {
+        setIsSavingCard(false);
+      }
+    },
+    [authMode, ensureValidToken, pushManifestToDrive, showToast],
+  );
+
+  const handleDeleteCard = useCallback(
+    async (id: string) => {
+      const target = manifestRef.current.cards.find((c) => c.id === id);
+      if (!target) return;
+      const now = new Date().toISOString();
+
+      try {
+        if (target.thumbnailFileId) {
+          await deleteCachedThumbnailBlob(target.thumbnailFileId);
+          if (authMode === 'google-drive') {
+            const token = await ensureValidToken();
+            await deleteDriveFile(token, target.thumbnailFileId);
+          }
+        }
+
+        const nextManifest: ReelboardManifest = {
+          ...manifestRef.current,
+          revision: manifestRef.current.revision + 1,
+          updatedAt: now,
+          cards: manifestRef.current.cards.filter((c) => c.id !== id),
+          deletedIds: [
+            ...(manifestRef.current.deletedIds ?? []).filter((t) => t.id !== id),
+            { id, deletedAt: now },
+          ],
+        };
+
+        setManifest(nextManifest);
+        setActiveCardState(null);
+        await pushManifestToDrive(nextManifest);
+        showToast(
+          authMode === 'google-drive'
+            ? 'Card & thumbnail deleted from Google Drive'
+            : 'Card deleted',
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Delete failed', true);
+      }
+    },
+    [authMode, ensureValidToken, pushManifestToDrive, showToast],
+  );
+
+  const handleLoadSampleCards = useCallback(async () => {
+    const now = new Date().toISOString();
+    const seeded: ReelboardManifest = {
+      ...manifestRef.current,
+      revision: manifestRef.current.revision + 1,
+      updatedAt: now,
+      cards: SEED_CARDS,
+    };
+    setManifest(seeded);
+    setSelectedCategory('All');
+    setSearchQuery('');
+    try {
+      await pushManifestToDrive(seeded);
+      showToast('Loaded sample video cards');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to sync samples', true);
+    }
+  }, [pushManifestToDrive, showToast]);
+
+  const registerCardRef = useCallback((id: string, el: HTMLElement | null) => {
+    if (el) {
+      cardRefs.current.set(id, el);
+    } else {
+      cardRefs.current.delete(id);
+    }
+  }, []);
+
+  const getTargetRect = useCallback((id: string): DOMRect | null => {
+    const el = cardRefs.current.get(id);
+    return el ? el.getBoundingClientRect() : null;
+  }, []);
+
+  const cards = manifest.cards;
+
+  const allCategories = useMemo(() => {
+    const set = new Set<string>();
+    cards.forEach((c) => c.categories.forEach((cat) => set.add(cat)));
+    return ['All', ...Array.from(set).sort((a, b) => a.localeCompare(b))];
+  }, [cards]);
+
+  const filteredCards = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return cards.filter((card) => {
+      const matchesCat =
+        selectedCategory === 'All' || card.categories.includes(selectedCategory);
+      if (!matchesCat) return false;
+      if (!q) return true;
+      return (
+        card.title.toLowerCase().includes(q) ||
+        card.description.toLowerCase().includes(q) ||
+        card.url.toLowerCase().includes(q) ||
+        card.categories.some((c) => c.toLowerCase().includes(q))
+      );
+    });
+  }, [cards, searchQuery, selectedCategory]);
+
+  const handleSelectCard = useCallback((card: VideoCard, element: HTMLElement) => {
+    const rect = element.getBoundingClientRect();
+    setActiveCardState({ card, sourceRect: rect });
+  }, []);
+
+  return (
+    <>
+      <div className="ambient-canvas" aria-hidden="true">
+        <div className="ambient-orb ambient-orb--one" />
+        <div className="ambient-orb ambient-orb--two" />
+        <div className="ambient-orb ambient-orb--three" />
+      </div>
+
+      {!authReady ? (
+        <div className="login-stage">
+          <div className="login-card liquid-glass" style={{ textAlign: 'center' }}>
+            Checking Google Drive session...
+          </div>
+        </div>
+      ) : authMode === 'unauthenticated' ? (
+        <GoogleLoginScreen
+          isSigningIn={isSigningIn}
+          errorMessage={loginError}
+          onSignIn={handleSignIn}
+          onContinueLocal={handleContinueLocal}
+        />
+      ) : (
+        <div className="app-shell">
+          <header className="top-bar liquid-glass">
+            <div className="brand-block">
+              <div className="brand-mark">
+                <BrandFilmIcon />
+              </div>
+              <div>
+                <h1 className="brand-title">
+                  <span>Reelboard</span>
+                  <span className="brand-serif">video notes</span>
+                </h1>
+                <p className="brand-subtitle">
+                  {cards.length} {cards.length === 1 ? 'card' : 'cards'} •{' '}
+                  {authMode === 'google-drive'
+                    ? syncState.state === 'syncing'
+                      ? 'Syncing Drive...'
+                      : `Synced to ${DRIVE_ROOT_FOLDER_NAME}`
+                    : 'Offline Demo Mode'}
+                </p>
+              </div>
+            </div>
+
+            <div className="header-controls">
+              <div className="search-wrap">
+                <SearchIcon className="search-icon" />
+                <input
+                  type="search"
+                  className="search-input"
+                  placeholder="Search titles, notes, links..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  aria-label="Search video cards"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    className="search-clear"
+                    aria-label="Clear search"
+                    onClick={() => setSearchQuery('')}
+                  >
+                    <CloseIcon width={12} height={12} />
+                  </button>
+                )}
+              </div>
+
+              <div className="segmented-toggle" role="group" aria-label="Category display style">
+                <button
+                  type="button"
+                  className={`segmented-btn ${categoryStyle === 'bubbles' ? 'is-active' : ''}`}
+                  onClick={() => setCategoryStyle('bubbles')}
+                >
+                  Bubbles
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn ${categoryStyle === 'bars' ? 'is-active' : ''}`}
+                  onClick={() => setCategoryStyle('bars')}
+                >
+                  Bars
+                </button>
+              </div>
+
+              <div className="sync-action-group">
+                <button
+                  type="button"
+                  className="secondary-glass-btn header-action-btn"
+                  onClick={handleSync}
+                  disabled={syncState.state === 'syncing'}
+                  title="Sync with pin-board-sync-folder in Google Drive"
+                >
+                  <SyncIcon className={syncState.state === 'syncing' ? 'is-spinning' : ''} />
+                  <span>{syncState.state === 'syncing' ? 'Syncing...' : 'Sync'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="secondary-glass-btn header-action-btn"
+                  onClick={handleBackup}
+                  disabled={isBackingUp}
+                  title="Create backup in Drive backups/ and download JSON"
+                >
+                  <BackupIcon />
+                  <span>{isBackingUp ? 'Backing up...' : 'Backup'}</span>
+                </button>
+
+                {authMode === 'google-drive' && userProfile ? (
+                  <button
+                    type="button"
+                    className="secondary-glass-btn user-chip-btn"
+                    onClick={handleSignOut}
+                    title={`Signed in as ${userProfile.email} — Click to sign out`}
+                  >
+                    {userProfile.picture ? (
+                      <img src={userProfile.picture} alt="" className="user-avatar" />
+                    ) : (
+                      <CloudIcon />
+                    )}
+                    <span className="hide-on-xs">{userProfile.name.split(' ')[0]}</span>
+                    <span className="signout-pill">Sign out</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="secondary-glass-btn header-action-btn"
+                    onClick={() => setAuthMode('unauthenticated')}
+                  >
+                    <CloudIcon />
+                    <span>Sign in Google</span>
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className="primary-glass-btn"
+                onClick={() => {
+                  setEditingCard(null);
+                  setFormError(null);
+                  setFormOpen(true);
+                }}
+              >
+                <PlusIcon />
+                Add Video
+              </button>
+            </div>
+          </header>
+
+          <nav className="filter-bar" aria-label="Filter by category">
+            {allCategories.map((cat) => {
+              const active = selectedCategory === cat;
+              const color = cat === 'All' ? '#e2e8f0' : getCategoryColor(cat);
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`filter-pill ${active ? 'is-active' : ''}`}
+                  onClick={() => setSelectedCategory(cat)}
+                >
+                  {cat !== 'All' && (
+                    <span
+                      className="filter-dot"
+                      style={{
+                        backgroundColor: color,
+                        boxShadow: `0 0 8px ${color}`,
+                      }}
+                    />
+                  )}
+                  <span>{cat}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <main>
+            {filteredCards.length > 0 ? (
+              <div className="cards-grid">
+                {filteredCards.map((card) => (
+                  <VideoCardTile
+                    key={card.id}
+                    card={card}
+                    accessToken={accessToken}
+                    categoryStyle={categoryStyle}
+                    isHidden={activeCardState?.card.id === card.id}
+                    onSelect={handleSelectCard}
+                    registerRef={registerCardRef}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="empty-state liquid-glass">
+                <h3>
+                  {cards.length === 0
+                    ? `Your "${DRIVE_ROOT_FOLDER_NAME}" pinboard is ready`
+                    : 'No matching video cards'}
+                </h3>
+                <p>
+                  {cards.length === 0
+                    ? 'Add your first video link or load the sample collection to test the grid.'
+                    : 'Try clearing your search or switching category filters.'}
+                </p>
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: '10px',
+                    justifyContent: 'center',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  {cards.length === 0 ? (
+                    <button
+                      type="button"
+                      className="secondary-glass-btn"
+                      onClick={handleLoadSampleCards}
+                    >
+                      Load Sample Cards
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="secondary-glass-btn"
+                      onClick={() => {
+                        setSelectedCategory('All');
+                        setSearchQuery('');
+                      }}
+                    >
+                      Clear Filters
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="primary-glass-btn"
+                    onClick={() => {
+                      setEditingCard(null);
+                      setFormError(null);
+                      setFormOpen(true);
+                    }}
+                  >
+                    <PlusIcon />
+                    Add Video
+                  </button>
+                </div>
+              </div>
+            )}
+          </main>
+        </div>
+      )}
+
+      {toast && (
+        <div
+          className={`toast-pill liquid-glass ${toast.isError ? 'is-error' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
+          {toast.text}
+        </div>
+      )}
+
+      {activeCardState && (
+        <ExpandedCardModal
+          card={activeCardState.card}
+          accessToken={accessToken}
+          sourceRect={activeCardState.sourceRect}
+          categoryStyle={categoryStyle}
+          getTargetRect={getTargetRect}
+          onCloseComplete={() => setActiveCardState(null)}
+          onEdit={(card) => {
+            setEditingCard(card);
+            setFormError(null);
+            setFormOpen(true);
+          }}
+          onDelete={handleDeleteCard}
+        />
+      )}
+
+      {formOpen && (
+        <CardFormModal
+          initialCard={editingCard}
+          accessToken={accessToken}
+          isSaving={isSavingCard}
+          errorMessage={formError}
+          onSave={handleSaveCard}
+          onClose={() => {
+            if (isSavingCard) return;
+            setFormOpen(false);
+            setEditingCard(null);
+            setFormError(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+export default App;

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <linearGradient id="bg8" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#06141a"/>
+      <stop offset="50%" stop-color="#0b2430"/>
+      <stop offset="100%" stop-color="#03090c"/>
+    </linearGradient>
+    <radialGradient id="cy2" cx="0.35" cy="0.42" r="0.52">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.6"/>
+      <stop offset="100%" stop-color="#0891b2" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg8)"/>
+  <rect width="1600" height="900" fill="url(#cy2)"/>
+  <rect x="220" y="180" width="500" height="540" rx="28" fill="#ffffff" fill-opacity="0.06" stroke="#67e8f9" stroke-opacity="0.3" stroke-width="2"/>
+  <rect x="780" y="180" width="600" height="250" rx="28" fill="#ffffff" fill-opacity="0.06" stroke="#67e8f9" stroke-opacity="0.25" stroke-width="2"/>
+  <rect x="780" y="470" width="600" height="250" rx="28" fill="#22d3ee" fill-opacity="0.1" stroke="#a5f3fc" stroke-opacity="0.32" stroke-width="2"/>
+  <text x="270" y="275" fill="#cffafe" font-family="sans-serif" font-size="34" font-weight="600" letter-spacing="3">SPATIAL UI SYSTEMS</text>
+  <text x="270" y="665" fill="#67e8f9" fill-opacity="0.75" font-family="monospace" font-size="22">16:9 DESIGN TALK</text>
+</svg>

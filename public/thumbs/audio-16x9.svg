@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <linearGradient id="bg7" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e0c09"/>
+      <stop offset="55%" stop-color="#33150e"/>
+      <stop offset="100%" stop-color="#0b0504"/>
+    </linearGradient>
+    <radialGradient id="co1" cx="0.6" cy="0.48" r="0.55">
+      <stop offset="0%" stop-color="#fb923c" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#ea580c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg7)"/>
+  <rect width="1600" height="900" fill="url(#co1)"/>
+  <g stroke="#fdba74" stroke-opacity="0.42" stroke-width="3" fill="none">
+    <rect x="200" y="210" width="1200" height="480" rx="32" fill="#ffffff" fill-opacity="0.05"/>
+    <path d="M260 540 L340 430 L420 510 L500 330 L580 480 L660 390 L740 530 L820 290 L900 470 L980 360 L1060 510 L1140 310 L1220 460 L1320 380" stroke-width="5" stroke="#fb923c" stroke-opacity="0.9"/>
+  </g>
+  <text x="260" y="295" fill="#ffedd5" font-family="sans-serif" font-size="36" font-weight="600" letter-spacing="3">TAPE SATURATION &amp; FOLEY</text>
+  <text x="260" y="635" fill="#fdba74" fill-opacity="0.78" font-family="monospace" font-size="22">16:9 AUDIO SESSION</text>
+</svg>

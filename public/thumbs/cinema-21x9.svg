@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2100" height="900" viewBox="0 0 2100 900">
+  <defs>
+    <linearGradient id="bg5" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#200812"/>
+      <stop offset="50%" stop-color="#350c1e"/>
+      <stop offset="100%" stop-color="#0b0408"/>
+    </linearGradient>
+    <radialGradient id="rs1" cx="0.3" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#fb7185" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#e11d48" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="rs2" cx="0.8" cy="0.4" r="0.45">
+      <stop offset="0%" stop-color="#f97316" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#f97316" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="2100" height="900" fill="url(#bg5)"/>
+  <rect width="2100" height="900" fill="url(#rs1)"/>
+  <rect width="2100" height="900" fill="url(#rs2)"/>
+  <rect x="120" y="130" width="1860" height="640" rx="36" fill="#ffffff" fill-opacity="0.05" stroke="#fda4af" stroke-opacity="0.28" stroke-width="2"/>
+  <path d="M180 540 C480 280, 780 650, 1100 380 C1400 130, 1680 570, 1920 320" fill="none" stroke="#fda4af" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="630" cy="430" r="140" fill="#fb7185" fill-opacity="0.14" stroke="#fecdd3" stroke-opacity="0.3" stroke-width="2"/>
+  <text x="190" y="250" fill="#ffe4e6" font-family="serif" font-size="56" font-style="italic">Anamorphic Color Grading &amp; Halation</text>
+  <text x="190" y="690" fill="#fda4af" fill-opacity="0.8" font-family="monospace" font-size="26">21:9 CINEMASCOPE</text>
+</svg>

@@ -2,6 +2,7 @@ import type {
   CardTint,
   CardType,
   DeletedCardTombstone,
+  PhotoItem,
   ReelboardManifest,
   VideoCard,
 } from '../types';
@@ -23,15 +24,91 @@ const VALID_TINTS: ReadonlySet<CardTint> = new Set([
 
 const VALID_TYPES: ReadonlySet<CardType> = new Set(['video', 'photo', 'social']);
 
+export function getTypeCategoryName(cardType: CardType): string {
+  if (cardType === 'photo') return 'Photo';
+  if (cardType === 'social') return 'Social';
+  return 'Video';
+}
+
+export function ensureTypeCategory(categories: string[], cardType: CardType): string[] {
+  const typeTag = getTypeCategoryName(cardType);
+  const cleaned = categories.map((c) => c.trim()).filter(Boolean);
+  const exists = cleaned.some((c) => c.toLowerCase() === typeTag.toLowerCase());
+  return exists ? cleaned : [typeTag, ...cleaned];
+}
+
 export function clampRating(value: unknown): number {
   const num = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(num)) return 5;
   return Math.min(10, Math.max(1, Math.round(num)));
 }
 
+function normalizePhotos(
+  rawPhotos: unknown,
+  fallbackThumbUrl: string,
+  fallbackFileId?: string,
+  fallbackFileName?: string,
+  fallbackMime?: string,
+): { photos?: PhotoItem[]; coverPhotoId?: string } {
+  if (!Array.isArray(rawPhotos) || rawPhotos.length === 0) {
+    return {
+      photos: [
+        {
+          id: 'photo-1',
+          thumbnailUrl: fallbackThumbUrl,
+          thumbnailFileId: fallbackFileId,
+          thumbnailFileName: fallbackFileName,
+          thumbnailMimeType: fallbackMime,
+        },
+      ],
+      coverPhotoId: 'photo-1',
+    };
+  }
+
+  const normalized: PhotoItem[] = rawPhotos
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      id: typeof item.id === 'string' && item.id ? item.id : `photo-${idx + 1}`,
+      thumbnailUrl:
+        typeof item.thumbnailUrl === 'string' && item.thumbnailUrl
+          ? item.thumbnailUrl
+          : fallbackThumbUrl,
+      thumbnailFileId:
+        typeof item.thumbnailFileId === 'string' ? item.thumbnailFileId : undefined,
+      thumbnailFileName:
+        typeof item.thumbnailFileName === 'string' ? item.thumbnailFileName : undefined,
+      thumbnailMimeType:
+        typeof item.thumbnailMimeType === 'string' ? item.thumbnailMimeType : undefined,
+      thumbnailSource:
+        typeof item.thumbnailSource === 'string'
+          ? (item.thumbnailSource as PhotoItem['thumbnailSource'])
+          : undefined,
+    }));
+
+  if (normalized.length === 0) {
+    return {
+      photos: [
+        {
+          id: 'photo-1',
+          thumbnailUrl: fallbackThumbUrl,
+          thumbnailFileId: fallbackFileId,
+          thumbnailFileName: fallbackFileName,
+          thumbnailMimeType: fallbackMime,
+        },
+      ],
+      coverPhotoId: 'photo-1',
+    };
+  }
+
+  return { photos: normalized, coverPhotoId: normalized[0].id };
+}
+
 /**
- * Adapts any older manifest/card records (e.g. schemaVersion 1 from Google Drive)
- * to the latest schema (cardType, 10-star rating defaulting to 5, etc.).
+ * Adapts older manifest/card records (v1 / v2) to v3:
+ * - cardType defaults to 'video'
+ * - rating defaults to 5/10
+ * - ensures 'Video' / 'Photo' / 'Social' category is included
+ * - adapts legacy single-photo cards to multi-photo arrays with coverPhotoId
  */
 export function normalizeCard(raw: Partial<VideoCard> & Record<string, unknown>): VideoCard {
   const now = new Date().toISOString();
@@ -45,14 +122,48 @@ export function normalizeCard(raw: Partial<VideoCard> & Record<string, unknown>)
       ? (raw.tint as CardTint)
       : 'cyan';
 
-  const categories = Array.isArray(raw.categories)
+  const rawCategories = Array.isArray(raw.categories)
     ? raw.categories.map((c) => String(c).trim()).filter(Boolean)
     : [];
+  const categories = ensureTypeCategory(rawCategories, cardType);
 
   const createdAt =
     typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt : now;
   const updatedAt =
     typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : createdAt;
+
+  const thumbnailUrl =
+    typeof raw.thumbnailUrl === 'string' && raw.thumbnailUrl
+      ? raw.thumbnailUrl
+      : './thumbs/shader-16x9.svg';
+  const thumbnailFileId =
+    typeof raw.thumbnailFileId === 'string' ? raw.thumbnailFileId : undefined;
+  const thumbnailFileName =
+    typeof raw.thumbnailFileName === 'string' ? raw.thumbnailFileName : undefined;
+  const thumbnailMimeType =
+    typeof raw.thumbnailMimeType === 'string' ? raw.thumbnailMimeType : undefined;
+
+  let photos: PhotoItem[] | undefined;
+  let coverPhotoId: string | undefined;
+
+  if (cardType === 'photo') {
+    const photoResult = normalizePhotos(
+      raw.photos,
+      thumbnailUrl,
+      thumbnailFileId,
+      thumbnailFileName,
+      thumbnailMimeType,
+    );
+    photos = photoResult.photos;
+    const requestedCover =
+      typeof raw.coverPhotoId === 'string' ? raw.coverPhotoId : undefined;
+    coverPhotoId =
+      requestedCover && photos?.some((p) => p.id === requestedCover)
+        ? requestedCover
+        : photoResult.coverPhotoId;
+  }
+
+  const coverPhoto = photos?.find((p) => p.id === coverPhotoId) ?? photos?.[0];
 
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : `card-${Date.now()}`,
@@ -60,21 +171,17 @@ export function normalizeCard(raw: Partial<VideoCard> & Record<string, unknown>)
     title: typeof raw.title === 'string' && raw.title ? raw.title : 'Untitled Note',
     description: typeof raw.description === 'string' ? raw.description : '',
     url: typeof raw.url === 'string' ? raw.url : '',
-    thumbnailUrl:
-      typeof raw.thumbnailUrl === 'string' && raw.thumbnailUrl
-        ? raw.thumbnailUrl
-        : './thumbs/shader-16x9.svg',
-    thumbnailFileId:
-      typeof raw.thumbnailFileId === 'string' ? raw.thumbnailFileId : undefined,
-    thumbnailFileName:
-      typeof raw.thumbnailFileName === 'string' ? raw.thumbnailFileName : undefined,
-    thumbnailMimeType:
-      typeof raw.thumbnailMimeType === 'string' ? raw.thumbnailMimeType : undefined,
+    thumbnailUrl: coverPhoto?.thumbnailUrl ?? thumbnailUrl,
+    thumbnailFileId: coverPhoto?.thumbnailFileId ?? thumbnailFileId,
+    thumbnailFileName: coverPhoto?.thumbnailFileName ?? thumbnailFileName,
+    thumbnailMimeType: coverPhoto?.thumbnailMimeType ?? thumbnailMimeType,
     thumbnailSource:
       typeof raw.thumbnailSource === 'string'
         ? (raw.thumbnailSource as VideoCard['thumbnailSource'])
         : undefined,
-    categories: categories.length > 0 ? categories : [cardType === 'photo' ? 'Photo' : 'Video'],
+    photos,
+    coverPhotoId,
+    categories,
     tint,
     rating: clampRating(raw.rating),
     duration: typeof raw.duration === 'string' && raw.duration ? raw.duration : undefined,
@@ -94,7 +201,7 @@ export function normalizeManifest(raw: unknown): ReelboardManifest {
   const rawDeleted = Array.isArray(obj.deletedIds) ? obj.deletedIds : [];
 
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     app: 'reelboard',
     revision: typeof obj.revision === 'number' && obj.revision > 0 ? obj.revision : 1,
     updatedAt:
@@ -212,7 +319,7 @@ export async function saveManifestToStore(
 
 export function createEmptyManifest(cards: VideoCard[] = []): ReelboardManifest {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     app: 'reelboard',
     revision: 1,
     updatedAt: new Date().toISOString(),
@@ -258,7 +365,7 @@ export function mergeManifests(
   );
 
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     app: 'reelboard',
     revision: Math.max(local.revision || 0, remote.revision || 0) + 1,
     updatedAt: new Date().toISOString(),

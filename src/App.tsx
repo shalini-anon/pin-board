@@ -38,6 +38,7 @@ import {
   clampRating,
   createEmptyManifest,
   deleteCachedThumbnailBlob,
+  ensureTypeCategory,
   loadManifestFromStore,
   mergeManifests,
   putCachedThumbnailBlob,
@@ -48,6 +49,7 @@ import { resolveThumbnailBlob } from './services/thumbnailFetcher';
 import { getCategoryColor } from './tints';
 import type {
   GoogleUserProfile,
+  PhotoItem,
   ReelboardManifest,
   SyncState,
   VideoCard,
@@ -361,6 +363,68 @@ export function App() {
     [authMode, ensureValidToken, userScopeKey],
   );
 
+  const storeBlobForCard = useCallback(
+    async (
+      cardId: string,
+      blob: Blob,
+      ext: string,
+      source: PhotoItem['thumbnailSource'],
+    ): Promise<{
+      thumbnailUrl: string;
+      thumbnailFileId: string;
+      thumbnailFileName: string;
+      thumbnailMimeType: string;
+      source: PhotoItem['thumbnailSource'];
+    }> => {
+      const fileName = `${cardId}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}.${ext}`;
+
+      if (authMode === 'google-drive') {
+        const token = await ensureValidToken();
+        const folders = folderCtxRef.current ?? (await ensurePinboardFolders(token));
+        folderCtxRef.current = folders;
+
+        const uploaded = await uploadThumbnailToDrive(
+          token,
+          folders.thumbnailsFolderId,
+          fileName,
+          blob,
+        );
+        await putCachedThumbnailBlob(uploaded.fileId, blob);
+
+        return {
+          thumbnailFileId: uploaded.fileId,
+          thumbnailFileName: uploaded.fileName,
+          thumbnailMimeType: uploaded.mimeType,
+          thumbnailUrl: `drive://${uploaded.fileId}`,
+          source,
+        };
+      }
+
+      const localId = `local_${fileName}`;
+      await putCachedThumbnailBlob(localId, blob);
+      return {
+        thumbnailFileId: localId,
+        thumbnailFileName: fileName,
+        thumbnailMimeType: blob.type,
+        thumbnailUrl: `drive://${localId}`,
+        source,
+      };
+    },
+    [authMode, ensureValidToken],
+  );
+
+  const removeStoredFile = useCallback(
+    async (fileId?: string) => {
+      if (!fileId) return;
+      await deleteCachedThumbnailBlob(fileId);
+      if (authMode === 'google-drive') {
+        const token = await ensureValidToken();
+        await deleteDriveFile(token, fileId);
+      }
+    },
+    [authMode, ensureValidToken],
+  );
+
   const handleSync = useCallback(async () => {
     if (authMode !== 'google-drive') {
       showToast('Sign in with Google to sync across devices');
@@ -477,62 +541,141 @@ export function App() {
         let thumbnailFileName = existingCard?.thumbnailFileName;
         let thumbnailMimeType = existingCard?.thumbnailMimeType;
         let thumbnailSource = existingCard?.thumbnailSource;
+        let photos: PhotoItem[] | undefined;
+        let coverPhotoId: string | undefined;
 
         const detectedSocial =
           payload.cardType === 'social' && payload.url
             ? detectSocialProfile(payload.url)
             : null;
 
-        const shouldUpdateThumbnail = !isEditing || payload.thumbnailMode !== 'keep';
+        if (payload.cardType === 'photo') {
+          const entries = payload.photoEntries ?? [];
+          const nextPhotos: PhotoItem[] = [];
 
-        if (shouldUpdateThumbnail) {
-          const resolved = await resolveThumbnailBlob({
-            cardType: payload.cardType,
-            file: payload.thumbnailMode === 'upload' ? payload.thumbnailFile : null,
-            customThumbnailUrl:
-              payload.thumbnailMode === 'url' ? payload.customThumbnailUrl : undefined,
-            videoUrl: payload.url,
-            title: payload.title,
-            tint: payload.tint,
-          });
-
-          const fileName = `${cardId}-${Date.now()}.${resolved.ext}`;
-          const oldFileId = existingCard?.thumbnailFileId;
-
-          if (authMode === 'google-drive') {
-            const token = await ensureValidToken();
-            const folders = folderCtxRef.current ?? (await ensurePinboardFolders(token));
-            folderCtxRef.current = folders;
-
-            const uploaded = await uploadThumbnailToDrive(
-              token,
-              folders.thumbnailsFolderId,
-              fileName,
-              resolved.blob,
+          if (entries.length === 0) {
+            const fallback = await resolveThumbnailBlob({
+              cardType: 'photo',
+              videoUrl: '',
+              title: payload.title,
+              tint: payload.tint,
+            });
+            const stored = await storeBlobForCard(
+              cardId,
+              fallback.blob,
+              fallback.ext,
+              'auto',
             );
-            await putCachedThumbnailBlob(uploaded.fileId, resolved.blob);
-
-            thumbnailFileId = uploaded.fileId;
-            thumbnailFileName = uploaded.fileName;
-            thumbnailMimeType = uploaded.mimeType;
-            thumbnailUrl = `drive://${uploaded.fileId}`;
-            thumbnailSource = resolved.source;
-
-            if (oldFileId && oldFileId !== uploaded.fileId) {
-              await deleteDriveFile(token, oldFileId);
-              await deleteCachedThumbnailBlob(oldFileId);
-            }
+            nextPhotos.push({
+              id: 'photo-1',
+              thumbnailUrl: stored.thumbnailUrl,
+              thumbnailFileId: stored.thumbnailFileId,
+              thumbnailFileName: stored.thumbnailFileName,
+              thumbnailMimeType: stored.thumbnailMimeType,
+              thumbnailSource: 'auto',
+            });
           } else {
-            const localId = `local_${fileName}`;
-            await putCachedThumbnailBlob(localId, resolved.blob);
-            if (oldFileId && oldFileId !== localId) {
-              await deleteCachedThumbnailBlob(oldFileId);
+            for (const entry of entries) {
+              if (entry.kind === 'existing' && entry.existingItem) {
+                nextPhotos.push(entry.existingItem);
+              } else {
+                const resolved = await resolveThumbnailBlob({
+                  cardType: 'photo',
+                  file: entry.kind === 'file' ? entry.file : null,
+                  customThumbnailUrl: entry.kind === 'url' ? entry.url : undefined,
+                  videoUrl: '',
+                  title: payload.title,
+                  tint: payload.tint,
+                });
+                const stored = await storeBlobForCard(
+                  cardId,
+                  resolved.blob,
+                  resolved.ext,
+                  entry.kind === 'file' ? 'upload' : 'url',
+                );
+                nextPhotos.push({
+                  id: entry.id,
+                  thumbnailUrl: stored.thumbnailUrl,
+                  thumbnailFileId: stored.thumbnailFileId,
+                  thumbnailFileName: stored.thumbnailFileName,
+                  thumbnailMimeType: stored.thumbnailMimeType,
+                  thumbnailSource: entry.kind === 'file' ? 'upload' : 'url',
+                });
+              }
             }
-            thumbnailFileId = localId;
-            thumbnailFileName = fileName;
-            thumbnailMimeType = resolved.blob.type;
-            thumbnailUrl = `drive://${localId}`;
+          }
+
+          // Clean up any old Drive files removed from this photo card
+          const retainedIds = new Set(
+            nextPhotos.map((p) => p.thumbnailFileId).filter(Boolean) as string[],
+          );
+          const previousFileIds = new Set<string>();
+          if (existingCard?.thumbnailFileId) {
+            previousFileIds.add(existingCard.thumbnailFileId);
+          }
+          for (const prevPhoto of existingCard?.photos ?? []) {
+            if (prevPhoto.thumbnailFileId) previousFileIds.add(prevPhoto.thumbnailFileId);
+          }
+          for (const oldId of previousFileIds) {
+            if (!retainedIds.has(oldId)) {
+              await removeStoredFile(oldId);
+            }
+          }
+
+          const chosenCover =
+            nextPhotos.find((p) => p.id === payload.coverPhotoDraftId) ?? nextPhotos[0];
+          photos = nextPhotos;
+          coverPhotoId = chosenCover.id;
+          thumbnailUrl = chosenCover.thumbnailUrl;
+          thumbnailFileId = chosenCover.thumbnailFileId;
+          thumbnailFileName = chosenCover.thumbnailFileName;
+          thumbnailMimeType = chosenCover.thumbnailMimeType;
+          thumbnailSource = chosenCover.thumbnailSource ?? 'upload';
+        } else {
+          // Video or Social card: clean up multi-photo leftovers if cardType changed from photo
+          const oldMultiIds = (existingCard?.photos ?? [])
+            .map((p) => p.thumbnailFileId)
+            .filter(
+              (id): id is string =>
+                Boolean(id) && id !== existingCard?.thumbnailFileId,
+            );
+          for (const id of oldMultiIds) {
+            await removeStoredFile(id);
+          }
+
+          const shouldUpdateThumbnail = !isEditing || payload.thumbnailMode !== 'keep';
+          if (shouldUpdateThumbnail) {
+            const resolved = await resolveThumbnailBlob({
+              cardType: payload.cardType,
+              file: payload.thumbnailMode === 'upload' ? payload.thumbnailFile : null,
+              customThumbnailUrl:
+                payload.thumbnailMode === 'url' ? payload.customThumbnailUrl : undefined,
+              videoUrl: payload.url,
+              title: payload.title,
+              tint: payload.tint,
+            });
+
+            const oldFileId = existingCard?.thumbnailFileId;
+            const stored = await storeBlobForCard(
+              cardId,
+              resolved.blob,
+              resolved.ext,
+              resolved.source === 'social-icon'
+                ? 'auto'
+                : resolved.source === 'svg-fallback'
+                  ? 'auto'
+                  : resolved.source,
+            );
+
+            thumbnailFileId = stored.thumbnailFileId;
+            thumbnailFileName = stored.thumbnailFileName;
+            thumbnailMimeType = stored.thumbnailMimeType;
+            thumbnailUrl = stored.thumbnailUrl;
             thumbnailSource = resolved.source;
+
+            if (oldFileId && oldFileId !== stored.thumbnailFileId) {
+              await removeStoredFile(oldFileId);
+            }
           }
         }
 
@@ -554,7 +697,9 @@ export function App() {
           thumbnailFileName,
           thumbnailMimeType,
           thumbnailSource,
-          categories: payload.categories,
+          photos,
+          coverPhotoId,
+          categories: ensureTypeCategory(payload.categories, payload.cardType),
           tint: payload.tint,
           rating: clampRating(payload.rating),
           duration: payload.duration,
@@ -570,7 +715,7 @@ export function App() {
 
         const nextManifest: ReelboardManifest = {
           ...manifestRef.current,
-          schemaVersion: 2,
+          schemaVersion: 3,
           revision: manifestRef.current.revision + 1,
           updatedAt: now,
           cards: nextCards,
@@ -602,7 +747,7 @@ export function App() {
         setIsSavingCard(false);
       }
     },
-    [authMode, ensureValidToken, pushManifestToDrive, showToast],
+    [authMode, pushManifestToDrive, removeStoredFile, showToast, storeBlobForCard],
   );
 
   const handleRateCard = useCallback(
@@ -620,7 +765,7 @@ export function App() {
 
       const nextManifest: ReelboardManifest = {
         ...manifestRef.current,
-        schemaVersion: 2,
+        schemaVersion: 3,
         revision: manifestRef.current.revision + 1,
         updatedAt: now,
         cards: manifestRef.current.cards.map((c) => (c.id === cardId ? updatedCard : c)),
@@ -647,17 +792,19 @@ export function App() {
       const now = new Date().toISOString();
 
       try {
-        if (target.thumbnailFileId) {
-          await deleteCachedThumbnailBlob(target.thumbnailFileId);
-          if (authMode === 'google-drive') {
-            const token = await ensureValidToken();
-            await deleteDriveFile(token, target.thumbnailFileId);
-          }
+        const allFileIds = new Set<string>();
+        if (target.thumbnailFileId) allFileIds.add(target.thumbnailFileId);
+        for (const p of target.photos ?? []) {
+          if (p.thumbnailFileId) allFileIds.add(p.thumbnailFileId);
+        }
+
+        for (const fileId of allFileIds) {
+          await removeStoredFile(fileId);
         }
 
         const nextManifest: ReelboardManifest = {
           ...manifestRef.current,
-          schemaVersion: 2,
+          schemaVersion: 3,
           revision: manifestRef.current.revision + 1,
           updatedAt: now,
           cards: manifestRef.current.cards.filter((c) => c.id !== id),
@@ -672,21 +819,21 @@ export function App() {
         await pushManifestToDrive(nextManifest);
         showToast(
           authMode === 'google-drive'
-            ? 'Card & thumbnail deleted from Google Drive'
+            ? 'Card & stored files deleted from Google Drive'
             : 'Card deleted',
         );
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Delete failed', true);
       }
     },
-    [authMode, ensureValidToken, pushManifestToDrive, showToast],
+    [authMode, pushManifestToDrive, removeStoredFile, showToast],
   );
 
   const handleLoadSampleCards = useCallback(async () => {
     const now = new Date().toISOString();
     const seeded: ReelboardManifest = {
       ...manifestRef.current,
-      schemaVersion: 2,
+      schemaVersion: 3,
       revision: manifestRef.current.revision + 1,
       updatedAt: now,
       cards: SEED_CARDS,

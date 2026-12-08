@@ -2,16 +2,19 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
 } from 'react';
 import { useThumbnailSrc } from '../hooks/useThumbnailSrc';
 import { CARD_TINTS, getCategoryColor } from '../tints';
-import type { VideoCard } from '../types';
+import type { PhotoItem, VideoCard } from '../types';
 import { detectPlatform, extractYouTubeId, getDisplayDomain } from '../utils';
 import {
   CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   CloseIcon,
   CopyIcon,
   EditIcon,
@@ -33,6 +36,33 @@ interface ExpandedCardModalProps {
   onRate: (cardId: string, nextRating: number) => void;
 }
 
+function GalleryStripThumb({
+  item,
+  accessToken,
+  isActive,
+  isCover,
+  onSelect,
+}: {
+  item: PhotoItem;
+  accessToken: string | null;
+  isActive: boolean;
+  isCover: boolean;
+  onSelect: () => void;
+}) {
+  const src = useThumbnailSrc(item, accessToken);
+  return (
+    <button
+      type="button"
+      className={`expanded-gallery-thumb ${isActive ? 'is-active' : ''}`}
+      onClick={onSelect}
+      title={isCover ? 'Cover photo' : 'View photo'}
+    >
+      <img src={src} alt="" />
+      {isCover && <span className="gallery-cover-dot" title="Cover thumbnail" />}
+    </button>
+  );
+}
+
 export function ExpandedCardModal({
   card,
   accessToken,
@@ -49,7 +79,46 @@ export function ExpandedCardModal({
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const isClosingRef = useRef(false);
 
-  const resolvedThumbSrc = useThumbnailSrc(card, accessToken);
+  const photoItems = useMemo<PhotoItem[]>(() => {
+    if (card.cardType === 'photo' && card.photos && card.photos.length > 0) {
+      return card.photos;
+    }
+    return [
+      {
+        id: 'cover',
+        thumbnailUrl: card.thumbnailUrl,
+        thumbnailFileId: card.thumbnailFileId,
+        thumbnailFileName: card.thumbnailFileName,
+        thumbnailMimeType: card.thumbnailMimeType,
+      },
+    ];
+  }, [card]);
+
+  const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
+  const activePhotoIndex = useMemo(() => {
+    if (selectedPhotoId) {
+      const selectedIdx = photoItems.findIndex((p) => p.id === selectedPhotoId);
+      if (selectedIdx >= 0) return selectedIdx;
+    }
+    if (card.coverPhotoId) {
+      const coverIdx = photoItems.findIndex((p) => p.id === card.coverPhotoId);
+      if (coverIdx >= 0) return coverIdx;
+    }
+    return 0;
+  }, [card.coverPhotoId, photoItems, selectedPhotoId]);
+
+  const stepPhoto = useCallback(
+    (delta: number) => {
+      if (photoItems.length <= 1) return;
+      const nextIdx = (activePhotoIndex + delta + photoItems.length) % photoItems.length;
+      setSelectedPhotoId(photoItems[nextIdx].id);
+    },
+    [activePhotoIndex, photoItems],
+  );
+
+  const activePhoto = photoItems[activePhotoIndex] ?? photoItems[0];
+  const resolvedThumbSrc = useThumbnailSrc(activePhoto, accessToken);
+
   const [copied, setCopied] = useState(false);
   const [showEmbed, setShowEmbed] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -60,7 +129,9 @@ export function ExpandedCardModal({
   const ytId = hasLink && card.cardType === 'video' ? extractYouTubeId(card.url) : null;
   const platform =
     card.cardType === 'photo'
-      ? 'Photo Note'
+      ? photoItems.length > 1
+        ? `Photo Set (${photoItems.length})`
+        : 'Photo Note'
       : card.platform || (hasLink ? detectPlatform(card.url) : 'Note');
 
   const styleVars = {
@@ -231,6 +302,10 @@ export function ExpandedCardModal({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         handleClose();
+      } else if (photoItems.length > 1 && e.key === 'ArrowLeft') {
+        stepPhoto(-1);
+      } else if (photoItems.length > 1 && e.key === 'ArrowRight') {
+        stepPhoto(1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -240,7 +315,7 @@ export function ExpandedCardModal({
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = prevOverflow;
     };
-  }, [handleClose]);
+  }, [handleClose, photoItems.length, stepPhoto]);
 
   const handleCopyLink = async () => {
     if (!hasLink) return;
@@ -335,27 +410,71 @@ export function ExpandedCardModal({
                 />
               </div>
             ) : (
-              <div className="expanded-thumb-frame">
-                <img
-                  src={imgError ? './thumbs/shader-16x9.svg' : resolvedThumbSrc}
-                  alt={card.title}
-                  className="expanded-thumb-img"
-                  onLoad={() => setImgError(false)}
-                  onError={() => setImgError(true)}
-                />
-                {ytId && (
+              <>
+                {photoItems.length > 1 && (
                   <button
                     type="button"
-                    className="embed-toggle-btn"
-                    onClick={() => setShowEmbed(true)}
+                    className="gallery-nav-btn gallery-nav-btn--prev"
+                    aria-label="Previous photo"
+                    onClick={() => stepPhoto(-1)}
                   >
-                    <PlayIcon />
-                    Preview Player
+                    <ChevronLeftIcon />
                   </button>
                 )}
-              </div>
+
+                <div className="expanded-thumb-frame">
+                  <img
+                    src={imgError ? './thumbs/shader-16x9.svg' : resolvedThumbSrc}
+                    alt={card.title}
+                    className="expanded-thumb-img"
+                    onLoad={() => setImgError(false)}
+                    onError={() => setImgError(true)}
+                  />
+                  {ytId && (
+                    <button
+                      type="button"
+                      className="embed-toggle-btn"
+                      onClick={() => setShowEmbed(true)}
+                    >
+                      <PlayIcon />
+                      Preview Player
+                    </button>
+                  )}
+                  {photoItems.length > 1 && (
+                    <span className="thumb-meta-chip">
+                      {activePhotoIndex + 1} / {photoItems.length}
+                    </span>
+                  )}
+                </div>
+
+                {photoItems.length > 1 && (
+                  <button
+                    type="button"
+                    className="gallery-nav-btn gallery-nav-btn--next"
+                    aria-label="Next photo"
+                    onClick={() => stepPhoto(1)}
+                  >
+                    <ChevronRightIcon />
+                  </button>
+                )}
+              </>
             )}
           </div>
+
+          {photoItems.length > 1 && (
+            <div className="expanded-gallery-strip" aria-label="Photos in this card">
+              {photoItems.map((item, idx) => (
+                <GalleryStripThumb
+                  key={item.id}
+                  item={item}
+                  accessToken={accessToken}
+                  isActive={idx === activePhotoIndex}
+                  isCover={item.id === (card.coverPhotoId || photoItems[0].id)}
+                  onSelect={() => setSelectedPhotoId(item.id)}
+                />
+              ))}
+            </div>
+          )}
 
           <div ref={bodyRef} className="expanded-body">
             <div className="expanded-meta-row">

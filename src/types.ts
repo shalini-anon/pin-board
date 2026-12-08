@@ -9,6 +9,15 @@ export type CardTint =
 
 export type CardType = 'video' | 'photo' | 'social';
 
+export interface PhotoItem {
+  id: string;
+  thumbnailUrl: string;
+  thumbnailFileId?: string;
+  thumbnailFileName?: string;
+  thumbnailMimeType?: string;
+  thumbnailSource?: 'upload' | 'url' | 'auto' | 'seed';
+}
+
 export interface VideoCard {
   id: string;
   cardType: CardType;
@@ -20,6 +29,8 @@ export interface VideoCard {
   thumbnailFileName?: string;
   thumbnailMimeType?: string;
   thumbnailSource?: 'auto' | 'upload' | 'url' | 'svg-fallback' | 'social-icon' | 'seed';
+  photos?: PhotoItem[];
+  coverPhotoId?: string;
   categories: string[];
   tint: CardTint;
   rating: number;

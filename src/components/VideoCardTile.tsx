@@ -2,6 +2,7 @@ import { useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { useThumbnailSrc } from '../hooks/useThumbnailSrc';
 import { CARD_TINTS, getCategoryColor } from '../tints';
 import type { VideoCard } from '../types';
+import { MultiPhotoIcon } from './Icons';
 import { StarRating } from './StarRating';
 
 interface VideoCardTileProps {
@@ -37,6 +38,8 @@ export function VideoCardTile({
   const resolvedThumbSrc = useThumbnailSrc(card, accessToken);
   const [ratioLabel, setRatioLabel] = useState<string>('');
   const [imgError, setImgError] = useState(false);
+
+  const photoCount = card.cardType === 'photo' ? card.photos?.length ?? 1 : 0;
 
   const styleVars = {
     '--card-rgb': tint.rgb,
@@ -89,6 +92,16 @@ export function VideoCardTile({
             onError={() => setImgError(true)}
           />
           {ratioLabel && <span className="thumb-aspect-chip">{ratioLabel}</span>}
+          {photoCount > 1 && (
+            <span
+              className="thumb-multi-badge"
+              title={`${photoCount} photos in this card`}
+              aria-label={`${photoCount} photos`}
+            >
+              <MultiPhotoIcon />
+              <span>{photoCount}</span>
+            </span>
+          )}
           {badgeText && <span className="thumb-meta-chip">{badgeText}</span>}
         </div>
       </div>

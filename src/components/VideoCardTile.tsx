@@ -35,9 +35,15 @@ export function VideoCardTile({
   registerRef,
 }: VideoCardTileProps) {
   const tint = CARD_TINTS[card.tint] ?? CARD_TINTS.cyan;
-  const resolvedThumbSrc = useThumbnailSrc(card, accessToken);
+  const { src: resolvedThumbSrc, isLoading: thumbLoading } = useThumbnailSrc(
+    card,
+    accessToken,
+  );
   const [ratioLabel, setRatioLabel] = useState<string>('');
-  const [imgError, setImgError] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  const imgFailed = failedSrc === resolvedThumbSrc;
+  const displaySrc = imgFailed ? './thumbs/shader-16x9.svg' : resolvedThumbSrc;
 
   const photoCount = card.cardType === 'photo' ? card.photos?.length ?? 1 : 0;
 
@@ -78,19 +84,21 @@ export function VideoCardTile({
       aria-label={`Open note: ${card.title}`}
     >
       <div className="card-media-stage">
-        <div className="card-thumb-frame">
+        <div className={`card-thumb-frame ${thumbLoading ? 'is-loading' : ''}`}>
           <img
-            src={imgError ? './thumbs/shader-16x9.svg' : resolvedThumbSrc}
+            src={displaySrc}
             alt={card.title}
             className="card-thumb-img"
-            loading="lazy"
+            style={{ opacity: thumbLoading ? 0.35 : 1 }}
             onLoad={(e) => {
               const img = e.currentTarget;
-              setImgError(false);
-              setRatioLabel(formatRatioLabel(img.naturalWidth, img.naturalHeight));
+              if (!thumbLoading && !imgFailed) {
+                setRatioLabel(formatRatioLabel(img.naturalWidth, img.naturalHeight));
+              }
             }}
-            onError={() => setImgError(true)}
+            onError={() => setFailedSrc(resolvedThumbSrc)}
           />
+          {thumbLoading && <div className="thumb-loading-shimmer" aria-hidden="true" />}
           {ratioLabel && <span className="thumb-aspect-chip">{ratioLabel}</span>}
           {photoCount > 1 && (
             <span

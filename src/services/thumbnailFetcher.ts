@@ -5,6 +5,7 @@ import {
   detectSocialProfile,
   pickRandomThumbnailPath,
 } from './socialIcons';
+import { normalizeImageBlob } from './thumbnailCache';
 
 export interface ResolvedThumbnailBlob {
   blob: Blob;
@@ -32,6 +33,7 @@ function mimeToExt(mime: string, nameHint = ''): string {
   if (lower === 'image/gif') return 'gif';
   if (lower === 'image/svg+xml') return 'svg';
   if (lower === 'image/avif') return 'avif';
+  if (lower === 'image/bmp') return 'bmp';
 
   const clean = nameHint.split('?')[0].toLowerCase();
   if (clean.endsWith('.png')) return 'png';
@@ -111,18 +113,17 @@ async function fetchImageBlob(
     window.clearTimeout(timer);
 
     if (!res.ok) return null;
-    const blob = await res.blob();
-    if (blob.size < 100) return null;
-
-    const ext = mimeToExt(blob.type, imageUrl);
-    const normalizedBlob =
-      ext === 'svg' && blob.type !== 'image/svg+xml'
-        ? new Blob([await blob.text()], { type: 'image/svg+xml' })
-        : blob;
+    const rawBlob = await res.blob();
+    const normalized = await normalizeImageBlob(
+      rawBlob,
+      res.headers.get('content-type') || rawBlob.type,
+      imageUrl,
+    );
+    if (!normalized) return null;
 
     return {
-      blob: normalizedBlob,
-      ext,
+      blob: normalized,
+      ext: mimeToExt(normalized.type, imageUrl),
       source,
     };
   } catch {
@@ -139,9 +140,15 @@ export async function resolveThumbnailBlob(options: {
   tint: CardTint;
 }): Promise<ResolvedThumbnailBlob> {
   if (options.file) {
+    const normalized = await normalizeImageBlob(
+      options.file,
+      options.file.type,
+      options.file.name,
+    );
+    const finalBlob = normalized ?? options.file;
     return {
-      blob: options.file,
-      ext: mimeToExt(options.file.type, options.file.name),
+      blob: finalBlob,
+      ext: mimeToExt(finalBlob.type, options.file.name),
       source: 'upload',
     };
   }
@@ -194,7 +201,9 @@ export async function resolveThumbnailBlob(options: {
     ];
     for (const candidate of ytUrls) {
       const downloaded = await fetchImageBlob(candidate, 'auto');
-      if (downloaded) return downloaded;
+      if (downloaded && downloaded.blob.size > 1500) {
+        return downloaded;
+      }
     }
   }
 

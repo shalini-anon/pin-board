@@ -1708,3 +1708,22 @@ textarea {
   background: #38bdf8;
   box-shadow: 0 0 6px #38bdf8;
 }
+
+.thumb-loading-shimmer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.14) 50%,
+    transparent 80%
+  );
+  background-size: 220% 100%;
+  animation: shimmerSweep 1.2s ease-in-out infinite;
+}
+
+@keyframes shimmerSweep {
+  0% { background-position: 180% 0; }
+  100% { background-position: -80% 0; }
+}

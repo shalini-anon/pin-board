@@ -83,7 +83,7 @@ function DraftPhotoThumb({
     return () => URL.revokeObjectURL(objectUrl);
   }, [objectUrl]);
 
-  const resolvedExistingSrc = useThumbnailSrc(
+  const { src: resolvedExistingSrc } = useThumbnailSrc(
     entry.existingItem ?? { thumbnailUrl: './thumbs/shader-16x9.svg' },
     accessToken,
   );
@@ -185,7 +185,7 @@ export function CardFormModal({
   const [photoUrlInput, setPhotoUrlInput] = useState('');
   const photoFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const currentThumbSrc = useThumbnailSrc(
+  const { src: currentThumbSrc } = useThumbnailSrc(
     initialCard ?? { thumbnailUrl: './thumbs/shader-16x9.svg' },
     accessToken,
   );

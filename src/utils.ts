@@ -6,10 +6,12 @@ export function extractYouTubeId(rawUrl: string): string | null {
       return id || null;
     }
     if (url.hostname.includes('youtube.com')) {
-      if (url.pathname.startsWith('/shorts/')) {
-        return url.pathname.split('/')[2] || null;
-      }
-      if (url.pathname.startsWith('/embed/')) {
+      if (
+        url.pathname.startsWith('/shorts/') ||
+        url.pathname.startsWith('/embed/') ||
+        url.pathname.startsWith('/live/') ||
+        url.pathname.startsWith('/v/')
+      ) {
         return url.pathname.split('/')[2] || null;
       }
       return url.searchParams.get('v');
@@ -42,12 +44,4 @@ export function getDisplayDomain(rawUrl: string): string {
   } catch {
     return rawUrl;
   }
-}
-
-export function deriveThumbnailFromVideoUrl(rawUrl: string): string | null {
-  const ytId = extractYouTubeId(rawUrl);
-  if (ytId) {
-    return `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`;
-  }
-  return null;
 }

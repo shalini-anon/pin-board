@@ -37,14 +37,17 @@ import {
 import {
   clampRating,
   createEmptyManifest,
-  deleteCachedThumbnailBlob,
   ensureTypeCategory,
+  getCachedThumbnailBlob,
   loadManifestFromStore,
   mergeManifests,
-  putCachedThumbnailBlob,
   saveManifestToStore,
 } from './services/localStore';
 import { detectSocialProfile } from './services/socialIcons';
+import {
+  cacheNormalizedThumbnail,
+  invalidateCachedThumbnail,
+} from './services/thumbnailCache';
 import { resolveThumbnailBlob } from './services/thumbnailFetcher';
 import { getCategoryColor } from './tints';
 import type {
@@ -59,6 +62,100 @@ import { detectPlatform } from './utils';
 interface ActiveCardState {
   card: VideoCard;
   sourceRect: DOMRect;
+}
+
+async function migrateLocalThumbnailsToDrive(
+  token: string,
+  thumbnailsFolderId: string,
+  manifest: ReelboardManifest,
+): Promise<ReelboardManifest> {
+  let changed = false;
+  const nextCards: VideoCard[] = [];
+
+  for (const card of manifest.cards) {
+    let updatedCard = card;
+
+    if (card.photos && card.photos.length > 0) {
+      let photosChanged = false;
+      const nextPhotos: PhotoItem[] = [];
+      for (const photo of card.photos) {
+        if (photo.thumbnailFileId?.startsWith('local_')) {
+          const blob = await getCachedThumbnailBlob(photo.thumbnailFileId);
+          if (blob) {
+            const fileName =
+              photo.thumbnailFileName || photo.thumbnailFileId.slice('local_'.length);
+            const uploaded = await uploadThumbnailToDrive(
+              token,
+              thumbnailsFolderId,
+              fileName,
+              blob,
+            );
+            await cacheNormalizedThumbnail(
+              uploaded.fileId,
+              blob,
+              uploaded.mimeType,
+              uploaded.fileName,
+            );
+            await invalidateCachedThumbnail(photo.thumbnailFileId);
+            nextPhotos.push({
+              ...photo,
+              thumbnailFileId: uploaded.fileId,
+              thumbnailFileName: uploaded.fileName,
+              thumbnailMimeType: uploaded.mimeType,
+              thumbnailUrl: `drive://${uploaded.fileId}`,
+            });
+            photosChanged = true;
+            continue;
+          }
+        }
+        nextPhotos.push(photo);
+      }
+      if (photosChanged) {
+        const cover =
+          nextPhotos.find((p) => p.id === card.coverPhotoId) ?? nextPhotos[0];
+        updatedCard = {
+          ...card,
+          photos: nextPhotos,
+          thumbnailFileId: cover?.thumbnailFileId ?? card.thumbnailFileId,
+          thumbnailFileName: cover?.thumbnailFileName ?? card.thumbnailFileName,
+          thumbnailMimeType: cover?.thumbnailMimeType ?? card.thumbnailMimeType,
+          thumbnailUrl: cover?.thumbnailUrl ?? card.thumbnailUrl,
+        };
+        changed = true;
+      }
+    } else if (card.thumbnailFileId?.startsWith('local_')) {
+      const blob = await getCachedThumbnailBlob(card.thumbnailFileId);
+      if (blob) {
+        const fileName =
+          card.thumbnailFileName || card.thumbnailFileId.slice('local_'.length);
+        const uploaded = await uploadThumbnailToDrive(
+          token,
+          thumbnailsFolderId,
+          fileName,
+          blob,
+        );
+        await cacheNormalizedThumbnail(
+          uploaded.fileId,
+          blob,
+          uploaded.mimeType,
+          uploaded.fileName,
+        );
+        await invalidateCachedThumbnail(card.thumbnailFileId);
+        updatedCard = {
+          ...card,
+          thumbnailFileId: uploaded.fileId,
+          thumbnailFileName: uploaded.fileName,
+          thumbnailMimeType: uploaded.mimeType,
+          thumbnailUrl: `drive://${uploaded.fileId}`,
+        };
+        changed = true;
+      }
+    }
+
+    nextCards.push(updatedCard);
+  }
+
+  return changed ? { ...manifest, cards: nextCards } : manifest;
 }
 
 export function App() {
@@ -155,6 +252,11 @@ export function App() {
 
       if (!remoteManifest) {
         effectiveManifest = localCached ?? createEmptyManifest([]);
+        effectiveManifest = await migrateLocalThumbnailsToDrive(
+          token,
+          folders.thumbnailsFolderId,
+          effectiveManifest,
+        );
         effectiveFileId = await writeDriveManifest(
           token,
           folders.rootFolderId,
@@ -168,6 +270,11 @@ export function App() {
         );
       } else if (localCached) {
         effectiveManifest = mergeManifests(localCached, remoteManifest);
+        effectiveManifest = await migrateLocalThumbnailsToDrive(
+          token,
+          folders.thumbnailsFolderId,
+          effectiveManifest,
+        );
         effectiveFileId = await writeDriveManifest(
           token,
           folders.rootFolderId,
@@ -175,7 +282,11 @@ export function App() {
           fileId,
         );
       } else {
-        effectiveManifest = remoteManifest;
+        effectiveManifest = await migrateLocalThumbnailsToDrive(
+          token,
+          folders.thumbnailsFolderId,
+          remoteManifest,
+        );
       }
 
       manifestFileIdRef.current = effectiveFileId;
@@ -389,7 +500,12 @@ export function App() {
           fileName,
           blob,
         );
-        await putCachedThumbnailBlob(uploaded.fileId, blob);
+        await cacheNormalizedThumbnail(
+          uploaded.fileId,
+          blob,
+          uploaded.mimeType,
+          uploaded.fileName,
+        );
 
         return {
           thumbnailFileId: uploaded.fileId,
@@ -401,7 +517,7 @@ export function App() {
       }
 
       const localId = `local_${fileName}`;
-      await putCachedThumbnailBlob(localId, blob);
+      await cacheNormalizedThumbnail(localId, blob, blob.type, fileName);
       return {
         thumbnailFileId: localId,
         thumbnailFileName: fileName,
@@ -416,7 +532,7 @@ export function App() {
   const removeStoredFile = useCallback(
     async (fileId?: string) => {
       if (!fileId) return;
-      await deleteCachedThumbnailBlob(fileId);
+      await invalidateCachedThumbnail(fileId);
       if (authMode === 'google-drive') {
         const token = await ensureValidToken();
         await deleteDriveFile(token, fileId);
@@ -442,7 +558,14 @@ export function App() {
         token,
         folders.rootFolderId,
       );
-      const merged = remote ? mergeManifests(manifestRef.current, remote) : { ...manifestRef.current };
+      let merged = remote
+        ? mergeManifests(manifestRef.current, remote)
+        : { ...manifestRef.current };
+      merged = await migrateLocalThumbnailsToDrive(
+        token,
+        folders.thumbnailsFolderId,
+        merged,
+      );
 
       const updatedFileId = await writeDriveManifest(
         token,

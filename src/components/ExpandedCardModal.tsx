@@ -49,7 +49,8 @@ function GalleryStripThumb({
   isCover: boolean;
   onSelect: () => void;
 }) {
-  const src = useThumbnailSrc(item, accessToken);
+  const { src } = useThumbnailSrc(item, accessToken);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   return (
     <button
       type="button"
@@ -57,7 +58,11 @@ function GalleryStripThumb({
       onClick={onSelect}
       title={isCover ? 'Cover photo' : 'View photo'}
     >
-      <img src={src} alt="" />
+      <img
+        src={failedSrc === src ? './thumbs/shader-16x9.svg' : src}
+        alt=""
+        onError={() => setFailedSrc(src)}
+      />
       {isCover && <span className="gallery-cover-dot" title="Cover thumbnail" />}
     </button>
   );
@@ -117,12 +122,18 @@ export function ExpandedCardModal({
   );
 
   const activePhoto = photoItems[activePhotoIndex] ?? photoItems[0];
-  const resolvedThumbSrc = useThumbnailSrc(activePhoto, accessToken);
+  const { src: resolvedThumbSrc, isLoading: thumbLoading } = useThumbnailSrc(
+    activePhoto,
+    accessToken,
+  );
 
   const [copied, setCopied] = useState(false);
   const [showEmbed, setShowEmbed] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [imgError, setImgError] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  const displayThumbSrc =
+    failedSrc === resolvedThumbSrc ? './thumbs/shader-16x9.svg' : resolvedThumbSrc;
 
   const tint = CARD_TINTS[card.tint] ?? CARD_TINTS.cyan;
   const hasLink = Boolean(card.url && card.url.trim());
@@ -424,12 +435,15 @@ export function ExpandedCardModal({
 
                 <div className="expanded-thumb-frame">
                   <img
-                    src={imgError ? './thumbs/shader-16x9.svg' : resolvedThumbSrc}
+                    src={displayThumbSrc}
                     alt={card.title}
                     className="expanded-thumb-img"
-                    onLoad={() => setImgError(false)}
-                    onError={() => setImgError(true)}
+                    style={{ opacity: thumbLoading ? 0.45 : 1 }}
+                    onError={() => setFailedSrc(resolvedThumbSrc)}
                   />
+                  {thumbLoading && (
+                    <div className="thumb-loading-shimmer" aria-hidden="true" />
+                  )}
                   {ytId && (
                     <button
                       type="button"

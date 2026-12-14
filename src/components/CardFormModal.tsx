@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useThumbnailSrc } from '../hooks/useThumbnailSrc';
+import { generateNextTempoTitle } from '../services/cardHelpers';
 import { ensureTypeCategory, getTypeCategoryName } from '../services/localStore';
 import { detectSocialProfile } from '../services/socialIcons';
 import { CARD_TINTS } from '../tints';
 import type { CardTint, CardType, PhotoItem, VideoCard } from '../types';
-import { CloseIcon, SyncIcon, UploadIcon } from './Icons';
+import { CloseIcon, UploadIcon } from './Icons';
 import { StarRating } from './StarRating';
 
 export interface DraftPhotoEntry {
@@ -33,12 +34,16 @@ export interface CardFormSubmitPayload {
 
 interface CardFormModalProps {
   initialCard?: VideoCard | null;
+  existingCards: VideoCard[];
   accessToken: string | null;
   isSaving?: boolean;
   errorMessage?: string | null;
   onSave: (payload: CardFormSubmitPayload, existingId?: string) => Promise<void> | void;
   onClose: () => void;
 }
+
+type DropdownThumbOption = 'upload' | 'auto' | 'url';
+type PhotoDropdownOption = 'upload' | 'url' | 'preset';
 
 const PRESET_THUMBS = [
   { label: '16:9 Wide', url: './thumbs/shader-16x9.svg' },
@@ -123,6 +128,7 @@ function DraftPhotoThumb({
 
 export function CardFormModal({
   initialCard,
+  existingCards,
   accessToken,
   isSaving = false,
   errorMessage = null,
@@ -146,14 +152,14 @@ export function CardFormModal({
   const [tint, setTint] = useState<CardTint>(initialCard?.tint ?? 'cyan');
   const [rating, setRating] = useState<number>(initialCard?.rating ?? 5);
 
-  const [thumbMode, setThumbMode] = useState<'keep' | 'auto' | 'upload' | 'url'>(() =>
-    isEditing ? 'keep' : 'auto',
-  );
+  // 3-option dropdown, always defaulting to "upload" (Upload Image)
+  const [thumbOption, setThumbOption] = useState<DropdownThumbOption>('upload');
+  const [photoOption, setPhotoOption] = useState<PhotoDropdownOption>('upload');
+
   const [customThumbnailUrl, setCustomThumbnailUrl] = useState('');
   const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
 
-  // Multi-photo state for cardType === 'photo'
   const [photoEntries, setPhotoEntries] = useState<DraftPhotoEntry[]>(() => {
     if (initialCard?.cardType === 'photo') {
       const list =
@@ -190,6 +196,13 @@ export function CardFormModal({
     accessToken,
   );
 
+  const suggestedTempoTitle = useMemo(() => {
+    const others = initialCard
+      ? existingCards.filter((c) => c.id !== initialCard.id)
+      : existingCards;
+    return generateNextTempoTitle(others);
+  }, [existingCards, initialCard]);
+
   const detectedSocial = useMemo(() => {
     if (cardType !== 'social' || !url.trim()) return null;
     return detectSocialProfile(url);
@@ -212,9 +225,6 @@ export function CardFormModal({
   const handleTypeSwitch = (nextType: CardType) => {
     setCardType(nextType);
     setCategoriesRaw((prev) => swapTypeTagInText(prev, nextType));
-    if (!isEditing && nextType !== 'photo') {
-      setThumbMode('auto');
-    }
   };
 
   const handleSingleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -223,7 +233,7 @@ export function CardFormModal({
     setThumbnailFile(file);
     if (file) {
       setFilePreviewUrl(URL.createObjectURL(file));
-      setThumbMode('upload');
+      setThumbOption('upload');
     } else {
       setFilePreviewUrl(null);
     }
@@ -280,12 +290,11 @@ export function CardFormModal({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const trimmedTitle = title.trim();
-    if (!trimmedTitle) return;
 
     const trimmedUrl = url.trim();
     if (cardType !== 'photo' && !trimmedUrl) return;
 
+    const finalTitle = title.trim() || suggestedTempoTitle;
     const normalizedUrl =
       cardType === 'photo'
         ? ''
@@ -300,19 +309,35 @@ export function CardFormModal({
 
     const finalCategories = ensureTypeCategory(parsedCategories, cardType);
 
+    let effectiveThumbMode: 'keep' | 'auto' | 'upload' | 'url';
+    if (thumbOption === 'upload') {
+      if (thumbnailFile) {
+        effectiveThumbMode = 'upload';
+      } else if (isEditing) {
+        effectiveThumbMode = 'keep';
+      } else {
+        effectiveThumbMode = 'auto';
+      }
+    } else if (thumbOption === 'url') {
+      effectiveThumbMode = customThumbnailUrl.trim() ? 'url' : isEditing ? 'keep' : 'auto';
+    } else {
+      effectiveThumbMode = 'auto';
+    }
+
     await onSave(
       {
         cardType,
-        title: trimmedTitle,
+        title: finalTitle,
         description: description.trim(),
         url: normalizedUrl,
         categories: finalCategories,
         tint,
         rating,
         duration: cardType === 'video' ? duration.trim() || undefined : undefined,
-        thumbnailMode: thumbMode,
-        thumbnailFile: thumbMode === 'upload' ? thumbnailFile : null,
-        customThumbnailUrl: thumbMode === 'url' ? customThumbnailUrl.trim() : undefined,
+        thumbnailMode: effectiveThumbMode,
+        thumbnailFile: effectiveThumbMode === 'upload' ? thumbnailFile : null,
+        customThumbnailUrl:
+          effectiveThumbMode === 'url' ? customThumbnailUrl.trim() : undefined,
         photoEntries: cardType === 'photo' ? photoEntries : undefined,
         coverPhotoDraftId: cardType === 'photo' ? coverPhotoDraftId : undefined,
       },
@@ -403,18 +428,11 @@ export function CardFormModal({
 
           <div className={cardType === 'video' ? 'field-row-2' : ''}>
             <label className="field-label">
-              Card Title *
+              Card Title (optional — auto &ldquo;{suggestedTempoTitle}&rdquo;)
               <input
                 className="field-input"
                 type="text"
-                required
-                placeholder={
-                  cardType === 'photo'
-                    ? 'e.g., Studio Lighting Moodboard'
-                    : cardType === 'social'
-                      ? 'e.g., Creator Profile / Reference'
-                      : 'e.g., Raymarching Liquid Glass Reflections'
-                }
+                placeholder={`Leave blank for "${suggestedTempoTitle}"`}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
               />
@@ -437,28 +455,43 @@ export function CardFormModal({
           {cardType === 'photo' ? (
             <div className="field-label">
               <span>
-                Photos in Card ({photoEntries.length}) — click any photo to choose the card cover thumbnail
+                Photos in Card ({photoEntries.length}) — click any photo to set the cover thumbnail
               </span>
 
-              <div className="photo-adder-row">
-                <label className="secondary-glass-btn" style={{ width: 'fit-content' }}>
-                  <UploadIcon />
-                  <span>Add Photo(s)</span>
-                  <input
-                    ref={photoFileInputRef}
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    style={{ display: 'none' }}
-                    onChange={handleMultiPhotoFiles}
-                  />
-                </label>
+              <select
+                className="field-select"
+                value={photoOption}
+                onChange={(e) => setPhotoOption(e.target.value as PhotoDropdownOption)}
+                aria-label="Photo upload source"
+              >
+                <option value="upload">Upload Image</option>
+                <option value="url">Image URL</option>
+                <option value="preset">Preset Artwork</option>
+              </select>
 
+              {photoOption === 'upload' && (
+                <div className="photo-adder-row">
+                  <label className="secondary-glass-btn" style={{ width: 'fit-content' }}>
+                    <UploadIcon />
+                    <span>Upload Photo(s)</span>
+                    <input
+                      ref={photoFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      style={{ display: 'none' }}
+                      onChange={handleMultiPhotoFiles}
+                    />
+                  </label>
+                </div>
+              )}
+
+              {photoOption === 'url' && (
                 <div className="photo-url-adder">
                   <input
                     className="field-input"
                     type="text"
-                    placeholder="Or paste image URL & click Add..."
+                    placeholder="Paste image URL & click Add..."
                     value={photoUrlInput}
                     onChange={(e) => setPhotoUrlInput(e.target.value)}
                   />
@@ -471,20 +504,22 @@ export function CardFormModal({
                     Add URL
                   </button>
                 </div>
-              </div>
+              )}
 
-              <div className="preset-thumbs">
-                {PRESET_THUMBS.map((preset) => (
-                  <button
-                    key={preset.url}
-                    type="button"
-                    className="preset-thumb-btn"
-                    onClick={() => handleAddPhotoUrl(preset.url)}
-                  >
-                    + {preset.label}
-                  </button>
-                ))}
-              </div>
+              {photoOption === 'preset' && (
+                <div className="preset-thumbs">
+                  {PRESET_THUMBS.map((preset) => (
+                    <button
+                      key={preset.url}
+                      type="button"
+                      className="preset-thumb-btn"
+                      onClick={() => handleAddPhotoUrl(preset.url)}
+                    >
+                      + {preset.label}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {photoEntries.length > 0 ? (
                 <div className="draft-photos-grid">
@@ -506,73 +541,25 @@ export function CardFormModal({
               )}
             </div>
           ) : (
-            <div className="field-label">
-              <span>Thumbnail Image (saved to Drive thumbnails/)</span>
-              <div className="segmented-toggle" style={{ width: 'fit-content', flexWrap: 'wrap' }}>
-                {isEditing && (
-                  <button
-                    type="button"
-                    className={`segmented-btn ${thumbMode === 'keep' ? 'is-active' : ''}`}
-                    onClick={() => setThumbMode('keep')}
-                  >
-                    Keep Current
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={`segmented-btn ${thumbMode === 'auto' ? 'is-active' : ''}`}
-                  onClick={() => setThumbMode('auto')}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                    <SyncIcon width={12} height={12} />
-                    {cardType === 'social'
-                      ? 'Auto Platform Icon'
-                      : isEditing
-                        ? 'Re-pull from Link'
-                        : 'Auto from Link'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className={`segmented-btn ${thumbMode === 'upload' ? 'is-active' : ''}`}
-                  onClick={() => setThumbMode('upload')}
-                >
-                  Upload Image
-                </button>
-                <button
-                  type="button"
-                  className={`segmented-btn ${thumbMode === 'url' ? 'is-active' : ''}`}
-                  onClick={() => setThumbMode('url')}
-                >
-                  Image URL / Preset
-                </button>
-              </div>
+            <label className="field-label">
+              Thumbnail Source (saved to Drive thumbnails/)
+              <select
+                className="field-select"
+                value={thumbOption}
+                onChange={(e) => setThumbOption(e.target.value as DropdownThumbOption)}
+              >
+                <option value="upload">Upload Image</option>
+                <option value="auto">
+                  {cardType === 'social'
+                    ? 'Auto Platform Icon'
+                    : isEditing
+                      ? 'Re-pull from Video Link'
+                      : 'Auto from Video Link'}
+                </option>
+                <option value="url">Image URL / Preset</option>
+              </select>
 
-              {thumbMode === 'keep' && initialCard && (
-                <div className="thumb-mode-preview">
-                  <img src={currentThumbSrc} alt="Current thumbnail" />
-                  <span>
-                    Stored in Drive
-                    {initialCard.thumbnailFileName ? ` (${initialCard.thumbnailFileName})` : ''}.
-                  </span>
-                </div>
-              )}
-
-              {thumbMode === 'auto' && cardType === 'video' && (
-                <div className="thumb-mode-hint">
-                  Automatically extracts the thumbnail image from the video link when you save and uploads it into{' '}
-                  <code>pin-board-sync-folder/thumbnails/</code>.
-                  {isEditing ? ' The old thumbnail in Drive will be deleted automatically.' : ''}
-                </div>
-              )}
-
-              {thumbMode === 'auto' && cardType === 'social' && (
-                <div className="thumb-mode-hint">
-                  Generates and stores the matching platform icon (YouTube, Instagram, TikTok, X, OnlyFans, Reddit, etc.) with the detected handle, or uses a random thumbnail if the platform is unknown.
-                </div>
-              )}
-
-              {thumbMode === 'upload' && (
+              {thumbOption === 'upload' && (
                 <div className="thumb-upload-box">
                   <label className="secondary-glass-btn" style={{ width: 'fit-content' }}>
                     <UploadIcon />
@@ -586,7 +573,7 @@ export function CardFormModal({
                       onChange={handleSingleFileChange}
                     />
                   </label>
-                  {filePreviewUrl && (
+                  {filePreviewUrl ? (
                     <div className="thumb-mode-preview">
                       <img src={filePreviewUrl} alt="Selected upload preview" />
                       <span>
@@ -595,11 +582,31 @@ export function CardFormModal({
                           : 'Will be stored inside Drive thumbnails/.'}
                       </span>
                     </div>
+                  ) : isEditing && initialCard ? (
+                    <div className="thumb-mode-preview">
+                      <img src={currentThumbSrc} alt="Current thumbnail" />
+                      <span>
+                        Current Drive thumbnail kept unless you choose a new file above.
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="thumb-mode-hint">
+                      Choose an image file to upload, or leave blank to auto-pull from the link on save.
+                    </div>
                   )}
                 </div>
               )}
 
-              {thumbMode === 'url' && (
+              {thumbOption === 'auto' && (
+                <div className="thumb-mode-hint">
+                  {cardType === 'social'
+                    ? 'Generates and stores the matching platform icon (YouTube, Instagram, TikTok, X, OnlyFans, Reddit, etc.) with the detected handle, or uses a random thumbnail if unknown.'
+                    : 'Automatically extracts the thumbnail image from the video link when you save and stores it in pin-board-sync-folder/thumbnails/.'}
+                  {isEditing ? ' Any replaced Drive thumbnail is deleted automatically.' : ''}
+                </div>
+              )}
+
+              {thumbOption === 'url' && (
                 <>
                   <input
                     className="field-input"
@@ -622,7 +629,7 @@ export function CardFormModal({
                   </div>
                 </>
               )}
-            </div>
+            </label>
           )}
 
           <label className="field-label">

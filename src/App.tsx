@@ -5,8 +5,14 @@ import { GoogleLoginScreen } from './components/GoogleLoginScreen';
 import {
   BackupIcon,
   BrandFilmIcon,
+  ChevronDownIcon,
   CloseIcon,
+  CloudDownloadIcon,
   CloudIcon,
+  CloudUploadIcon,
+  EyeIcon,
+  EyeOffIcon,
+  GridShuffleIcon,
   PlusIcon,
   SearchIcon,
   ShuffleIcon,
@@ -14,6 +20,11 @@ import {
 } from './components/Icons';
 import { VideoCardTile } from './components/VideoCardTile';
 import { SEED_CARDS } from './seedData';
+import {
+  getDisguisedCard,
+  pickWeightedRandomCard,
+  shuffleCardsInFilter,
+} from './services/cardHelpers';
 import {
   clearStoredSession,
   fetchGoogleUserProfile,
@@ -179,6 +190,10 @@ export function App() {
     lastBackupAt: null,
   });
 
+  const [privacyMode, setPrivacyMode] = useState(false);
+  const [privacySalt, setPrivacySalt] = useState(1);
+  const [openMenu, setOpenMenu] = useState<'drive' | 'random' | null>(null);
+
   const [isBackingUp, setIsBackingUp] = useState(false);
   const [isSavingCard, setIsSavingCard] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -197,7 +212,7 @@ export function App() {
   const pendingFlushRef = useRef<boolean>(false);
   const accessTokenRef = useRef<string | null>(accessToken);
   const toastTimerRef = useRef<number | null>(null);
-  const lastRandomCardIdRef = useRef<string | null>(null);
+  const navBarRef = useRef<HTMLElement | null>(null);
 
   manifestRef.current = manifest;
   accessTokenRef.current = accessToken;
@@ -211,6 +226,25 @@ export function App() {
       setToast(null);
     }, 3600);
   }, []);
+
+  // Close navbar dropdowns on outside click or Escape
+  useEffect(() => {
+    if (!openMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (navBarRef.current && !navBarRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openMenu]);
 
   const ensureValidToken = useCallback(async (): Promise<string> => {
     const current = accessTokenRef.current;
@@ -425,6 +459,7 @@ export function App() {
     folderCtxRef.current = null;
     manifestFileIdRef.current = null;
     pendingFlushRef.current = false;
+    setOpenMenu(null);
     setAccessToken(null);
     setTokenExpiresAt(0);
     setUserProfile(null);
@@ -541,7 +576,106 @@ export function App() {
     [authMode, ensureValidToken],
   );
 
+  // Pull from Drive (arrow from cloud): downloads Drive data into the website
+  const handlePullFromDrive = useCallback(async () => {
+    setOpenMenu(null);
+    if (authMode !== 'google-drive') {
+      showToast('Sign in with Google to pull from Drive');
+      return;
+    }
+    if (syncState.state === 'syncing') return;
+
+    setSyncState((prev) => ({ ...prev, state: 'syncing' }));
+    try {
+      const token = await ensureValidToken();
+      const folders = folderCtxRef.current ?? (await ensurePinboardFolders(token));
+      folderCtxRef.current = folders;
+
+      const { fileId, manifest: remote } = await readDriveManifest(
+        token,
+        folders.rootFolderId,
+      );
+      if (!remote) {
+        showToast('No remote manifest found in Drive yet');
+        setSyncState((prev) => ({ ...prev, state: 'synced' }));
+        return;
+      }
+
+      manifestFileIdRef.current = fileId;
+      pendingFlushRef.current = false;
+      await saveManifestToStore(userScopeKey, remote);
+      setManifest(remote);
+      setSyncState({
+        mode: 'google-drive',
+        state: 'synced',
+        folderName: DRIVE_ROOT_FOLDER_NAME,
+        folderId: folders.rootFolderId,
+        lastSyncedAt: new Date().toISOString(),
+        lastBackupAt: remote.lastBackupAt ?? null,
+      });
+      showToast(`Pulled ${remote.cards.length} cards from Google Drive`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Pull from Drive failed';
+      setSyncState((prev) => ({ ...prev, state: 'error', errorMessage: msg }));
+      showToast(msg, true);
+    }
+  }, [authMode, ensureValidToken, showToast, syncState.state, userScopeKey]);
+
+  // Push to Drive (arrow to cloud): uploads local website data into Drive
+  const handlePushToDrive = useCallback(async () => {
+    setOpenMenu(null);
+    if (authMode !== 'google-drive') {
+      showToast('Sign in with Google to push to Drive');
+      return;
+    }
+    if (syncState.state === 'syncing') return;
+
+    setSyncState((prev) => ({ ...prev, state: 'syncing' }));
+    try {
+      const token = await ensureValidToken();
+      const folders = folderCtxRef.current ?? (await ensurePinboardFolders(token));
+      folderCtxRef.current = folders;
+
+      const migrated = await migrateLocalThumbnailsToDrive(
+        token,
+        folders.thumbnailsFolderId,
+        {
+          ...manifestRef.current,
+          revision: manifestRef.current.revision + 1,
+          updatedAt: new Date().toISOString(),
+        },
+      );
+
+      const updatedFileId = await writeDriveManifest(
+        token,
+        folders.rootFolderId,
+        migrated,
+        manifestFileIdRef.current,
+      );
+      manifestFileIdRef.current = updatedFileId;
+      pendingFlushRef.current = false;
+
+      await saveManifestToStore(userScopeKey, migrated);
+      setManifest(migrated);
+      setSyncState({
+        mode: 'google-drive',
+        state: 'synced',
+        folderName: DRIVE_ROOT_FOLDER_NAME,
+        folderId: folders.rootFolderId,
+        lastSyncedAt: new Date().toISOString(),
+        lastBackupAt: migrated.lastBackupAt ?? null,
+      });
+      showToast(`Pushed ${migrated.cards.length} cards to Google Drive`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Push to Drive failed';
+      setSyncState((prev) => ({ ...prev, state: 'error', errorMessage: msg }));
+      showToast(msg, true);
+    }
+  }, [authMode, ensureValidToken, showToast, syncState.state, userScopeKey]);
+
+  // Two-way Merge Sync
   const handleSync = useCallback(async () => {
+    setOpenMenu(null);
     if (authMode !== 'google-drive') {
       showToast('Sign in with Google to sync across devices');
       return;
@@ -595,6 +729,7 @@ export function App() {
   }, [authMode, ensureValidToken, showToast, syncState.state, userScopeKey]);
 
   const handleBackup = useCallback(async () => {
+    setOpenMenu(null);
     if (isBackingUp) return;
     setIsBackingUp(true);
     try {
@@ -728,7 +863,6 @@ export function App() {
             }
           }
 
-          // Clean up any old Drive files removed from this photo card
           const retainedIds = new Set(
             nextPhotos.map((p) => p.thumbnailFileId).filter(Boolean) as string[],
           );
@@ -755,7 +889,6 @@ export function App() {
           thumbnailMimeType = chosenCover.thumbnailMimeType;
           thumbnailSource = chosenCover.thumbnailSource ?? 'upload';
         } else {
-          // Video or Social card: clean up multi-photo leftovers if cardType changed from photo
           const oldMultiIds = (existingCard?.photos ?? [])
             .map((p) => p.thumbnailFileId)
             .filter(
@@ -1011,24 +1144,47 @@ export function App() {
     });
   }, [cards, searchQuery, selectedCategory]);
 
-  const handleSelectCard = useCallback((card: VideoCard, element: HTMLElement) => {
-    const rect = element.getBoundingClientRect();
-    setActiveCardState({ card, sourceRect: rect });
+  const displayedCards = useMemo(() => {
+    if (!privacyMode) return filteredCards;
+    return filteredCards.map((card) => getDisguisedCard(card, privacySalt));
+  }, [filteredCards, privacyMode, privacySalt]);
+
+  const activeDisplayCard = useMemo(() => {
+    if (!activeCardState) return null;
+    return privacyMode
+      ? getDisguisedCard(activeCardState.card, privacySalt)
+      : activeCardState.card;
+  }, [activeCardState, privacyMode, privacySalt]);
+
+  const handleTogglePrivacy = useCallback(() => {
+    setPrivacyMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setPrivacySalt(Date.now());
+      }
+      return next;
+    });
   }, []);
 
-  const handleOpenRandomCard = useCallback(() => {
+  const handleSelectCard = useCallback(
+    (card: VideoCard, element: HTMLElement) => {
+      const realCard = cards.find((c) => c.id === card.id) ?? card;
+      const rect = element.getBoundingClientRect();
+      setActiveCardState({ card: realCard, sourceRect: rect });
+    },
+    [cards],
+  );
+
+  // Weighted Random Card among current filter (1 star = 0.5x ... 10 stars = 5x)
+  const handleWeightedRandomCard = useCallback(() => {
+    setOpenMenu(null);
     if (filteredCards.length === 0) {
-      showToast('No cards in the current category to pick from', true);
+      showToast('No cards in the current filter to pick from', true);
       return;
     }
 
-    const pool =
-      filteredCards.length > 1 && lastRandomCardIdRef.current
-        ? filteredCards.filter((c) => c.id !== lastRandomCardIdRef.current)
-        : filteredCards;
-
-    const picked = pool[Math.floor(Math.random() * pool.length)];
-    lastRandomCardIdRef.current = picked.id;
+    const picked = pickWeightedRandomCard(filteredCards);
+    if (!picked) return;
 
     const cardEl = cardRefs.current.get(picked.id);
     if (cardEl) {
@@ -1046,6 +1202,22 @@ export function App() {
       });
     }
   }, [filteredCards, showToast]);
+
+  // Random Arrange: shuffles order of cards in the active filter
+  const handleRandomArrange = useCallback(() => {
+    setOpenMenu(null);
+    if (filteredCards.length <= 1) {
+      showToast('Need at least 2 cards in this view to rearrange');
+      return;
+    }
+    const filteredIds = new Set(filteredCards.map((c) => c.id));
+    const rearranged = shuffleCardsInFilter(manifestRef.current.cards, filteredIds);
+    setManifest((prev) => ({
+      ...prev,
+      cards: rearranged,
+    }));
+    showToast(`Rearranged ${filteredCards.length} cards in "${selectedCategory}"`);
+  }, [filteredCards, selectedCategory, showToast]);
 
   return (
     <>
@@ -1070,7 +1242,7 @@ export function App() {
         />
       ) : (
         <div className="app-shell">
-          <header className="top-bar liquid-glass">
+          <header ref={navBarRef} className="top-bar liquid-glass">
             <div className="brand-block">
               <div className="brand-mark">
                 <BrandFilmIcon />
@@ -1084,9 +1256,9 @@ export function App() {
                   {cards.length} {cards.length === 1 ? 'card' : 'cards'} •{' '}
                   {authMode === 'google-drive'
                     ? syncState.state === 'syncing'
-                      ? 'Syncing Drive...'
-                      : `Synced to ${DRIVE_ROOT_FOLDER_NAME}`
-                    : 'Offline Demo Mode'}
+                      ? 'Syncing...'
+                      : 'Drive Ready'
+                    : 'Demo Mode'}
                 </p>
               </div>
             </div>
@@ -1097,7 +1269,7 @@ export function App() {
                 <input
                   type="search"
                   className="search-input"
-                  placeholder="Search titles, notes, links..."
+                  placeholder="Search..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   aria-label="Search cards"
@@ -1114,40 +1286,160 @@ export function App() {
                 )}
               </div>
 
-              <div className="sync-action-group">
+              <div className="nav-actions-row">
+                {/* Privacy Blur Toggle */}
                 <button
                   type="button"
-                  className="secondary-glass-btn header-action-btn"
-                  onClick={handleOpenRandomCard}
-                  disabled={filteredCards.length === 0}
-                  title={`Open a random card in "${selectedCategory}"`}
+                  className={`secondary-glass-btn compact-nav-btn ${privacyMode ? 'is-privacy-on' : ''}`}
+                  onClick={handleTogglePrivacy}
+                  aria-pressed={privacyMode}
+                  title="Quick privacy disguise (replaces thumbnails & titles)"
                 >
-                  <ShuffleIcon />
-                  <span>Random</span>
+                  {privacyMode ? <EyeIcon /> : <EyeOffIcon />}
+                  <span>{privacyMode ? 'Unblur' : 'Blur'}</span>
                 </button>
 
-                <button
-                  type="button"
-                  className="secondary-glass-btn header-action-btn"
-                  onClick={handleSync}
-                  disabled={syncState.state === 'syncing'}
-                  title="Sync with pin-board-sync-folder in Google Drive"
-                >
-                  <SyncIcon className={syncState.state === 'syncing' ? 'is-spinning' : ''} />
-                  <span>{syncState.state === 'syncing' ? 'Syncing...' : 'Sync'}</span>
-                </button>
+                {/* Random Dropdown: Random Card (weighted) + Random Arrange */}
+                <div className="nav-dropdown-wrap">
+                  <button
+                    type="button"
+                    className={`secondary-glass-btn compact-nav-btn ${openMenu === 'random' ? 'is-menu-open' : ''}`}
+                    onClick={() =>
+                      setOpenMenu((m) => (m === 'random' ? null : 'random'))
+                    }
+                    aria-expanded={openMenu === 'random'}
+                    aria-haspopup="menu"
+                  >
+                    <ShuffleIcon />
+                    <span>Random</span>
+                    <ChevronDownIcon />
+                  </button>
 
-                <button
-                  type="button"
-                  className="secondary-glass-btn header-action-btn"
-                  onClick={handleBackup}
-                  disabled={isBackingUp}
-                  title="Create backup in Drive backups/ and download JSON"
-                >
-                  <BackupIcon />
-                  <span>{isBackingUp ? 'Backing up...' : 'Backup'}</span>
-                </button>
+                  {openMenu === 'random' && (
+                    <div className="nav-dropdown-menu liquid-glass" role="menu">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="nav-menu-item"
+                        onClick={handleWeightedRandomCard}
+                        disabled={filteredCards.length === 0}
+                      >
+                        <ShuffleIcon />
+                        <div className="nav-menu-text">
+                          <strong>Random Card</strong>
+                          <span>Weighted pick (1★ 0.5x → 10★ 5x)</span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="nav-menu-item"
+                        onClick={handleRandomArrange}
+                        disabled={filteredCards.length <= 1}
+                      >
+                        <GridShuffleIcon />
+                        <div className="nav-menu-text">
+                          <strong>Random Arrange</strong>
+                          <span>Shuffle cards in &ldquo;{selectedCategory}&rdquo;</span>
+                        </div>
+                      </button>
+                    </div>
+                  )}
+                </div>
 
+                {/* Drive Sync & Backup Dropdown */}
+                <div className="nav-dropdown-wrap">
+                  <button
+                    type="button"
+                    className={`secondary-glass-btn compact-nav-btn ${openMenu === 'drive' ? 'is-menu-open' : ''}`}
+                    onClick={() =>
+                      setOpenMenu((m) => (m === 'drive' ? null : 'drive'))
+                    }
+                    aria-expanded={openMenu === 'drive'}
+                    aria-haspopup="menu"
+                  >
+                    <span
+                      className={`status-dot ${
+                        authMode === 'google-drive'
+                          ? syncState.state === 'error'
+                            ? 'is-error'
+                            : 'is-connected'
+                          : 'is-local'
+                      }`}
+                    />
+                    <CloudIcon
+                      className={syncState.state === 'syncing' ? 'is-spinning' : ''}
+                    />
+                    <span>
+                      {syncState.state === 'syncing' || isBackingUp ? 'Working...' : 'Sync'}
+                    </span>
+                    <ChevronDownIcon />
+                  </button>
+
+                  {openMenu === 'drive' && (
+                    <div className="nav-dropdown-menu liquid-glass" role="menu">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="nav-menu-item"
+                        onClick={handlePullFromDrive}
+                        disabled={syncState.state === 'syncing'}
+                      >
+                        <CloudDownloadIcon />
+                        <div className="nav-menu-text">
+                          <strong>Pull from Drive</strong>
+                          <span>Arrow from cloud — load Drive data</span>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="nav-menu-item"
+                        onClick={handlePushToDrive}
+                        disabled={syncState.state === 'syncing'}
+                      >
+                        <CloudUploadIcon />
+                        <div className="nav-menu-text">
+                          <strong>Push to Drive</strong>
+                          <span>Arrow to cloud — upload local data</span>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="nav-menu-item"
+                        onClick={handleSync}
+                        disabled={syncState.state === 'syncing'}
+                      >
+                        <SyncIcon />
+                        <div className="nav-menu-text">
+                          <strong>Merge Sync</strong>
+                          <span>Two-way sync local &amp; Drive</span>
+                        </div>
+                      </button>
+
+                      <div className="nav-menu-divider" />
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="nav-menu-item"
+                        onClick={handleBackup}
+                        disabled={isBackingUp}
+                      >
+                        <BackupIcon />
+                        <div className="nav-menu-text">
+                          <strong>Backup Snapshot</strong>
+                          <span>Save to Drive backups/ &amp; download</span>
+                        </div>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* User Chip */}
                 {authMode === 'google-drive' && userProfile ? (
                   <button
                     type="button"
@@ -1160,33 +1452,32 @@ export function App() {
                     ) : (
                       <CloudIcon />
                     )}
-                    <span className="hide-on-xs">{userProfile.name.split(' ')[0]}</span>
-                    <span className="signout-pill">Sign out</span>
+                    <span className="signout-pill">Out</span>
                   </button>
                 ) : (
                   <button
                     type="button"
-                    className="secondary-glass-btn header-action-btn"
+                    className="secondary-glass-btn compact-nav-btn"
                     onClick={() => setAuthMode('unauthenticated')}
                   >
                     <CloudIcon />
-                    <span>Sign in Google</span>
+                    <span>Sign in</span>
                   </button>
                 )}
-              </div>
 
-              <button
-                type="button"
-                className="primary-glass-btn"
-                onClick={() => {
-                  setEditingCard(null);
-                  setFormError(null);
-                  setFormOpen(true);
-                }}
-              >
-                <PlusIcon />
-                Add Card
-              </button>
+                <button
+                  type="button"
+                  className="primary-glass-btn compact-add-btn"
+                  onClick={() => {
+                    setEditingCard(null);
+                    setFormError(null);
+                    setFormOpen(true);
+                  }}
+                >
+                  <PlusIcon />
+                  <span>Add</span>
+                </button>
+              </div>
             </div>
           </header>
 
@@ -1217,9 +1508,9 @@ export function App() {
           </nav>
 
           <main>
-            {filteredCards.length > 0 ? (
-              <div className="cards-grid">
-                {filteredCards.map((card) => (
+            {displayedCards.length > 0 ? (
+              <div className={`cards-grid ${privacyMode ? 'is-privacy-grid' : ''}`}>
+                {displayedCards.map((card) => (
                   <VideoCardTile
                     key={card.id}
                     card={card}
@@ -1300,15 +1591,15 @@ export function App() {
         </div>
       )}
 
-      {activeCardState && (
+      {activeCardState && activeDisplayCard && (
         <ExpandedCardModal
-          card={activeCardState.card}
+          card={activeDisplayCard}
           accessToken={accessToken}
           sourceRect={activeCardState.sourceRect}
           getTargetRect={getTargetRect}
           onCloseComplete={() => setActiveCardState(null)}
-          onEdit={(card) => {
-            setEditingCard(card);
+          onEdit={() => {
+            setEditingCard(activeCardState.card);
             setFormError(null);
             setFormOpen(true);
           }}
@@ -1320,6 +1611,7 @@ export function App() {
       {formOpen && (
         <CardFormModal
           initialCard={editingCard}
+          existingCards={manifest.cards}
           accessToken={accessToken}
           isSaving={isSavingCard}
           errorMessage={formError}

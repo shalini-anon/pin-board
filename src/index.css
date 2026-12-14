@@ -135,7 +135,7 @@ textarea {
   width: 100%;
   max-width: 1720px;
   margin: 0 auto;
-  padding: 28px 28px 72px;
+  padding: 16px 24px 72px;
 }
 
 /* Liquid glass utility */
@@ -144,36 +144,39 @@ textarea {
   -webkit-backdrop-filter: blur(24px) saturate(165%);
 }
 
-/* Top Floating Header */
+/* Top Floating Compact Sticky Navbar */
 .top-bar {
+  position: sticky;
+  top: 12px;
+  z-index: 40;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 14px 20px;
-  border-radius: 22px;
+  gap: 12px;
+  padding: 9px 14px;
+  border-radius: 20px;
   background: linear-gradient(
     145deg,
-    rgba(255, 255, 255, 0.08) 0%,
-    rgba(255, 255, 255, 0.025) 100%
+    rgba(18, 22, 36, 0.82) 0%,
+    rgba(10, 12, 22, 0.78) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow:
-    0 14px 40px -14px rgba(0, 0, 0, 0.7),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    0 18px 46px -14px rgba(0, 0, 0, 0.84),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 .brand-block {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
 }
 
 .brand-mark {
-  width: 40px;
-  height: 40px;
-  border-radius: 13px;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
   display: grid;
   place-items: center;
   background: linear-gradient(135deg, rgba(56, 189, 248, 0.25), rgba(192, 132, 252, 0.25));
@@ -185,25 +188,25 @@ textarea {
 
 .brand-title {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: 1.08rem;
   font-weight: 600;
   letter-spacing: -0.02em;
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 7px;
 }
 
 .brand-serif {
   font-family: var(--font-serif);
   font-style: italic;
   font-weight: 400;
-  font-size: 1.45rem;
-  color: rgba(255, 255, 255, 0.85);
+  font-size: 1.24rem;
+  color: rgba(255, 255, 255, 0.82);
 }
 
 .brand-subtitle {
-  margin: 2px 0 0;
-  font-size: 0.78rem;
+  margin: 1px 0 0;
+  font-size: 0.71rem;
   color: var(--text-muted);
 }
 
@@ -211,20 +214,20 @@ textarea {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex: 1;
   justify-content: flex-end;
 }
 
 .search-wrap {
   position: relative;
-  flex: 1 1 220px;
-  max-width: 340px;
+  flex: 1 1 160px;
+  max-width: 240px;
 }
 
 .search-icon {
   position: absolute;
-  left: 13px;
+  left: 11px;
   top: 50%;
   transform: translateY(-50%);
   color: var(--text-muted);
@@ -233,13 +236,13 @@ textarea {
 
 .search-input {
   width: 100%;
-  height: 40px;
-  padding: 0 34px 0 38px;
+  height: 34px;
+  padding: 0 30px 0 34px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.11);
   color: var(--text-primary);
-  font-size: 0.875rem;
+  font-size: 0.82rem;
   outline: none;
   transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -1067,7 +1070,8 @@ textarea {
 }
 
 .field-input,
-.field-textarea {
+.field-textarea,
+.field-select {
   width: 100%;
   padding: 10px 13px;
   border-radius: 13px;
@@ -1079,6 +1083,15 @@ textarea {
   transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
+.field-select {
+  cursor: pointer;
+}
+
+.field-select option {
+  background: #0d111e;
+  color: #f8fafc;
+}
+
 .field-textarea {
   min-height: 98px;
   resize: vertical;
@@ -1086,7 +1099,8 @@ textarea {
 }
 
 .field-input:focus,
-.field-textarea:focus {
+.field-textarea:focus,
+.field-select:focus {
   border-color: rgba(125, 211, 252, 0.55);
   background: rgba(255, 255, 255, 0.08);
 }
@@ -1726,4 +1740,152 @@ textarea {
 @keyframes shimmerSweep {
   0% { background-position: 180% 0; }
   100% { background-position: -80% 0; }
+}
+
+/* ==========================================
+   COMPACT NAVBAR DROPDOWNS & PRIVACY BLUR
+   ========================================== */
+.nav-actions-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.compact-nav-btn {
+  height: 34px;
+  padding: 0 11px;
+  font-size: 0.78rem;
+  gap: 6px;
+}
+
+.compact-add-btn {
+  height: 34px;
+  padding: 0 13px;
+  font-size: 0.8rem;
+  gap: 6px;
+}
+
+.user-chip-btn {
+  height: 34px;
+  padding: 0 8px 0 4px;
+  gap: 6px;
+}
+
+.user-avatar {
+  width: 24px;
+  height: 24px;
+}
+
+.status-dot.is-error {
+  background: #f87171;
+  box-shadow: 0 0 10px #f87171;
+}
+
+.compact-nav-btn.is-menu-open {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+.compact-nav-btn.is-privacy-on {
+  background: rgba(192, 132, 252, 0.22);
+  border-color: rgba(216, 180, 254, 0.55);
+  color: #f3e8ff;
+  box-shadow: 0 0 18px -4px rgba(192, 132, 252, 0.45);
+}
+
+.nav-dropdown-wrap {
+  position: relative;
+}
+
+.nav-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 60;
+  min-width: 248px;
+  padding: 6px;
+  border-radius: 18px;
+  background: linear-gradient(
+    155deg,
+    rgba(22, 27, 44, 0.94) 0%,
+    rgba(10, 13, 23, 0.96) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 24px 60px -12px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: popModal 0.16s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.nav-menu-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 9px 11px;
+  border-radius: 12px;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.nav-menu-item:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.nav-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.nav-menu-item svg {
+  flex-shrink: 0;
+  color: #7dd3fc;
+}
+
+.nav-menu-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.nav-menu-text strong {
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.nav-menu-text span {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.nav-menu-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.is-privacy-grid .card-thumb-img {
+  filter: blur(4px) saturate(1.1);
+  transform: scale(1.03);
+}
+
+@media (max-width: 640px) {
+  .top-bar {
+    top: 8px;
+    padding: 8px 10px;
+  }
+  .nav-dropdown-menu {
+    right: auto;
+    left: 0;
+    min-width: 225px;
+  }
 }
